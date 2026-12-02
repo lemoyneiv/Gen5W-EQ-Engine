@@ -83,6 +83,72 @@ PROC=${EQE_PROC:-/proc}
 # the PATH's.)
 MOUNT=mount
 [ -z "$EQE_TEST_ROOT" ] && [ -x /system/bin/mount ] && MOUNT=/system/bin/mount
+RAM=/dev/eqengine
+RUNWAY_WAIT=${EQE_RUNWAY_WAIT:-12}
+CAP_MAX=${EQE_CAP_MAX:-45}
+HMGAPID_BIN=${EQE_HMGAPID:-}
+if [ -n "$EQE_TEST_ROOT" ]; then
+    RAM=${EQE_RAM_DIR:-$S}
+    [ -z "$EQE_RUNWAY_WAIT" ] && RUNWAY_WAIT=0
+    [ -z "$EQE_CAP_MAX" ] && CAP_MAX=0
+else
+    [ -z "$HMGAPID_BIN" ] && [ -x /system/bin/hmgapid ] && HMGAPID_BIN=/system/bin/hmgapid
+    MOD_DIR=${HMGAPI_MOD_DIR:-/data/hmgapi/mods/eq-engine}
+    if [ -d "$MOD_DIR/lib" ]; then
+        _inst_st=""
+        [ -f $S/mod_stamp ] && read -r _inst_st < $S/mod_stamp
+        _pkg_st=""
+        [ -f "$MOD_DIR/lib/mod_stamp" ] && read -r _pkg_st < "$MOD_DIR/lib/mod_stamp"
+        if [ "$_inst_st" != "$_pkg_st" ] || [ ! -f "$OURS" ] || [ ! -f "$LIB" ] || [ ! -x "$D/bin/act.sh" ]; then
+            mkdir -p $D/lib $D/conf $S $D/bin $SET
+            for _bf in act.sh alsactl_dump eqe_lab; do
+                [ -f "$MOD_DIR/bin/$_bf" ] || continue
+                cp "$MOD_DIR/bin/$_bf" "$D/bin/$_bf.new" && mv "$D/bin/$_bf.new" "$D/bin/$_bf"
+                chmod 755 "$D/bin/$_bf"
+            done
+            for _lf in libeqengine.so libaudio-resampler.so eqe_drvwatch.so eqe_cpwatch.so; do
+                [ -f "$MOD_DIR/lib/$_lf" ] || continue
+                cp "$MOD_DIR/lib/$_lf" "$D/lib/$_lf.new" && mv "$D/lib/$_lf.new" "$D/lib/$_lf"
+                chmod 644 "$D/lib/$_lf"
+            done
+            for _cf in audio_effects.conf libaudio-resampler.md5 eqe_drvwatch.md5 eqe_cpwatch.md5; do
+                [ -f "$MOD_DIR/conf/$_cf" ] || continue
+                cp "$MOD_DIR/conf/$_cf" "$D/conf/$_cf.new" && mv "$D/conf/$_cf.new" "$D/conf/$_cf"
+                chmod 644 "$D/conf/$_cf"
+            done
+            if [ -d /data/hmgapi/eqengine-migrate ]; then
+                for _mf in /data/hmgapi/eqengine-migrate/*; do
+                    [ -f "$_mf" ] || continue
+                    [ -f "$SET/${_mf##*/}" ] || cp "$_mf" "$SET/${_mf##*/}"
+                done
+                rm -rf /data/hmgapi/eqengine-migrate
+            fi
+            chmod 755 $D $D/lib $D/conf $S $D/bin
+            rm -f $S/verified_fw
+            [ -z "$_inst_st" ] && echo installed > $S/fresh_install
+            echo "${_pkg_st:-installed}" > $S/mod_stamp
+            chmod 644 $S/mod_stamp
+            BOOT_SYNCED_MOD=1
+        fi
+    fi
+fi
+RES_LOG=$RAM/resampler.log
+RES_PID=$RAM/resampler.pid
+HOLD_D=$RAM/hold
+BUILD_PROP=${EQE_TEST_ROOT:-}/system/build.prop
+FW_STAMP=""
+if [ -f "$BUILD_PROP" ]; then
+    _fwp=""
+    while IFS='=' read -r _bk _bv; do
+        case "$_bk" in
+            ro.build.fingerprint|ro.build.display.id|ro.build.version.incremental)
+                _fwp="${_fwp:+$_fwp|}$_bv" ;;
+        esac
+    done < "$BUILD_PROP"
+    _mst=""
+    [ -f $S/mod_stamp ] && read -r _mst < $S/mod_stamp
+    [ -n "$_fwp" ] && FW_STAMP="$_fwp:$_mst"
+fi
 
 up() { read _u _r < $PROC/uptime; echo "${_u%%.*}"; }
 
@@ -133,6 +199,69 @@ real_path() {
     done
     [ -n "$RP" ] || RP=/
 }
+
+FAST_MOUNTED=0
+if [ -n "$FW_STAMP" ] && [ -f $S/verified_fw ] && [ ! -f $S/fresh_install ] && [ ! -f $S/disabled ] && [ ! -f $VENDOR ] && [ -f $LIB ] && [ -f $OURS ]; then
+    _vfw=""
+    read -r _vfw < $S/verified_fw
+    if [ "$_vfw" = "$FW_STAMP" ]; then
+        read _fua0 _fur < $PROC/uptime
+        _fbid=""
+        [ -f $PROC/sys/kernel/random/boot_id ] && read _fbid < $PROC/sys/kernel/random/boot_id
+        [ -n "$_fbid" ] || _fbid="unknown-${_fua0%%.*}"
+        _fstr=0
+        [ -f $S/strikes ] && read _fstr < $S/strikes
+        case "$_fstr" in ''|*[!0-9]*) _fstr=0 ;; esac
+        _fev=""; _fupd=0
+        if [ -f $S/lastboot ]; then
+            read _fpbid _fpph < $S/lastboot
+            if [ "$_fpbid" != "$_fbid" ]; then
+                _fupd=1
+                case "$_fpph" in
+                    applied|crashed) _fstr=$((_fstr + 1)); _fev="previous start ended before it was confirmed good ($_fpph): strike $_fstr" ;;
+                    installed) _fev="previous start was the install's (the running audio server could not load the filter yet): not counted" ;;
+                    good) _fstr=0 ;;
+                esac
+            fi
+        fi
+        real_path $TARGET
+        _fm_mnt=0
+        while read _fmd _fmm _fmr; do
+            [ "$_fmm" = "$RP" ] && _fm_mnt=1
+        done < $PROC/mounts
+        if [ $_fstr -lt 2 ] && [ $_fm_mnt = 0 ]; then
+            if $MOUNT -o bind $OURS $RP; then
+                FAST_MOUNTED=1
+                read _fua _fur < $PROC/uptime
+                T_MOUNT=$_fua
+                T_START=$_fua0; SNAP_MS=""; SNAP_FX=unknown
+                BID=$_fbid; FRESH=0; STRIKES=$_fstr; EV_PREV=$_fev
+                NM_STATE=""; PRE_MOUNTED=0
+                [ $_fupd = 1 ] && echo $STRIKES > $S/strikes
+                echo "$BID applied" > $S/lastboot
+                for _sf in $PROC/[0-9]*/stat; do
+                    [ -f $_sf ] || continue
+                    _sl=""
+                    { read -r _sl < $_sf; } 2>/dev/null
+                    case "$_sl" in *" (mediaserver) "*) SNAP_MS=${_sl%% *}; break ;; esac
+                done
+                if [ -n "$SNAP_MS" ]; then
+                    SNAP_FX=none
+                    if [ -f $PROC/$SNAP_MS/maps ]; then
+                        while read _ma _mp _mo _md _mi _mf; do
+                            case "$_mf" in
+                                */libeqengine.so|*/libeqengine.so" (deleted)") SNAP_FX=ours; break ;;
+                                */soundfx/*) SNAP_FX=factory ;;
+                            esac
+                        done < $PROC/$SNAP_MS/maps
+                    fi
+                fi
+                read _fua _fur < $PROC/uptime
+                T_CHECK=$_fua
+            fi
+        fi
+    fi
+fi
 
 # something is mounted where the audio server opens its effects list (through a farm too)
 mounted() {
@@ -342,6 +471,98 @@ keep_start() {
     chmod 644 $S/keep.pid
 }
 
+stop_keeper_and_hold() {
+    if [ -f $S/keep.pid ]; then
+        read _skp < $S/keep.pid
+        if [ -n "$_skp" ] && [ -f $PROC/$_skp/cmdline ]; then
+            read _skc < $PROC/$_skp/cmdline
+            case "$_skc" in
+                ""|*act.sh*) kill $_skp 2>/dev/null ;;
+            esac
+        fi
+        rm -f $S/keep.pid
+    fi
+    if [ -f $HOLD_D/pid ]; then
+        echo 1 > $HOLD_D/release 2>/dev/null
+        read _shp < $HOLD_D/pid
+        if [ -n "$_shp" ] && [ -f $PROC/$_shp/cmdline ]; then
+            read _shc < $PROC/$_shp/cmdline
+            case "$_shc" in
+                *app_process*|*Hold*) kill $_shp 2>/dev/null ;;
+            esac
+        fi
+        rm -rf $HOLD_D
+    fi
+}
+
+APP_OWNED=0
+sync_app_owner() {
+    [ $APP_OWNED = 1 ] && return 0
+    _ad=${EQE_TEST_ROOT:-}/data/data/com.eqengine.app
+    [ -d "$_ad" ] || return 0
+    set -- $(ls -ld "$_ad" 2>/dev/null)
+    _ao=$2
+    case "$_ao" in
+        ""|*[!0-9]*) ;;
+        *) _ao=$3 ;;
+    esac
+    [ -n "$_ao" ] || return 0
+    mkdir -p $SET $RAM/share 2>/dev/null
+    chown $_ao:$_ao $SET $RAM/share 2>/dev/null
+    for _sf in $SET/*; do
+        [ -f "$_sf" ] && chown $_ao:$_ao "$_sf" 2>/dev/null && chmod 600 "$_sf" 2>/dev/null
+    done
+    chmod 700 $SET 2>/dev/null
+    chmod 755 $RAM/share 2>/dev/null
+    APP_OWNED=1
+}
+
+pcm_running() {
+    _pf=${EQE_TEST_ROOT:-}/proc/asound/card0/pcm2p/sub0/status
+    [ -f "$_pf" ] || return 1
+    _pl=""
+    read -r _pl < "$_pf"
+    case "$_pl" in
+        *RUNNING*) return 0 ;;
+    esac
+    return 1
+}
+
+proj_connected() {
+    for _tf in $PROC/net/tcp $PROC/net/tcp6; do
+        [ -f "$_tf" ] || continue
+        while read -r _s0 _loc _rem _st _rest; do
+            [ "$_st" = 01 ] || continue
+            case "$_loc" in
+                012BA8C0:*|0131A8C0:*|*012BA8C0:*|*0131A8C0:*) return 0 ;;
+            esac
+        done < "$_tf"
+    done
+    return 1
+}
+
+is_silent_parked_wake() {
+    pcm_running && return 1
+    [ -f ${EQE_TEST_ROOT:-}/dev/.openlink-bt ] && return 0
+    [ -f ${EQE_TEST_ROOT:-}/dev/.hmgapi-proj-faststart ] && return 1
+    [ -n "$HMGAPID_BIN" ] || return 1
+    _vo=$($HMGAPID_BIN vehicle power doors.closed 2>/dev/null) || return 1
+    _vp=""; _vdc=""
+    while read -r _vk _vv _vr; do
+        case "$_vk" in
+            power) _vp=$_vv ;;
+            doors.closed) _vdc=$_vv ;;
+        esac
+    done <<EOF_VEH
+$_vo
+EOF_VEH
+    case "$_vp" in
+        delay_mode|adm|preparing_off|off)
+            [ "$_vdc" = 1 ] && return 0 ;;
+    esac
+    return 1
+}
+
 lab_off() {
     # removes the Lab driver watch (EQ Engine's own only); 0 when it is not left
     _i=0
@@ -353,39 +574,32 @@ lab_off() {
     ! lab_mounted
 }
 
+CAP_AT=0
 stop_capture() {
-    if [ -f $S/resampler.pid ]; then
-        read _p < $S/resampler.pid
+    if [ -f $RES_PID ]; then
+        read _p < $RES_PID
         if [ -n "$_p" ] && [ -f $PROC/$_p/cmdline ]; then
             read _c < $PROC/$_p/cmdline
             case "$_c" in
                 *logcat*) kill $_p 2>/dev/null ;;
             esac
         fi
-        rm -f $S/resampler.pid
+        rm -f $RES_PID
     fi
 }
 
 start_capture() {
-    # The audio server logs "forcing AudioResampler quality to N" when it first converts.
-    # Android 4.4's logcat stops reading options at the first filter (tag:level), so every option
-    # comes first and the filters last; without rotation (a few lines per audio server start, and
-    # a new start begins a new file).
     stop_capture
-    logcat -v time -f $S/resampler.log -s AudioResampler:D AudioResamplerSinc:E < /dev/null > /dev/null 2>&1 &
-    echo $! > $S/resampler.pid
+    mkdir -p $RAM 2>/dev/null
+    CAP_AT=$(up)
+    logcat -v time -f $RES_LOG -s AudioResampler:D AudioResamplerSinc:E < /dev/null > /dev/null 2>&1 &
+    echo $! > $RES_PID
 }
 
-# (after 0.7.6) The capture is a logcat that reads every line Android logs (about 460 a second on
-# this unit), so it no longer runs the whole drive. An audio server logs its converter line once,
-# when it first converts (the "could not open" line, if any, right after it): the capture stops
-# one round after it holds the running audio server's line, and starts again for the next audio
-# server (logcat first writes what its buffer still holds, about the last minute, so a line logged
-# in between is kept). An audio server that never converts keeps it running, as before.
 CAP_DONE=""
 CAP_SEEN=""
 cap_has() {
-    [ -f $S/resampler.log ] || return 1
+    [ -f $RES_LOG ] || return 1
     while IFS= read -r _cl; do
         case "$_cl" in
             *"forcing AudioResampler quality to "*) ;;
@@ -395,25 +609,31 @@ cap_has() {
         _cq=${_cq%%")"*}
         _cq=${_cq##* }
         [ "$_cq" = "$1" ] && return 0
-    done < $S/resampler.log
+    done < $RES_LOG
     return 1
 }
 cap_check() {
     [ -n "$MSPID" ] || return 0
     [ "$CAP_DONE" = "$MSPID" ] && return 0
-    if [ ! -f $S/resampler.pid ]; then
+    if [ ! -f $RES_PID ]; then
         start_capture
         CAP_SEEN=""
         return 0
     fi
-    cap_has $MSPID || return 0
-    if [ "$CAP_SEEN" = "$MSPID" ]; then
+    if cap_has $MSPID; then
+        if [ "$CAP_SEEN" = "$MSPID" ]; then
+            stop_capture
+            CAP_DONE=$MSPID
+        else
+            CAP_SEEN=$MSPID
+            chmod 644 $RES_LOG
+        fi
+        return 0
+    fi
+    if [ $CAP_MAX -gt 0 ] && [ $CAP_AT -gt 0 ] && [ $((NOW - CAP_AT)) -ge $CAP_MAX ]; then
+        [ -f $RES_LOG ] && chmod 644 $RES_LOG
         stop_capture
         CAP_DONE=$MSPID
-    else
-        CAP_SEEN=$MSPID
-        # logcat makes its file root only; the app shows this line
-        chmod 644 $S/resampler.log
     fi
 }
 
@@ -483,6 +703,40 @@ set_lastboot() {
     chmod 644 $S/lastboot
 }
 
+unmount_cpw() {
+    _cpt_raw=${EQE_TEST_ROOT:-}/system/lib/libCarPlayAndroid.so
+    _cpf=$D/lib/eqe_cpwatch.so
+    real_path "$_cpt_raw"
+    _cpt=$RP
+    _ci=0
+    while [ $_ci -lt 4 ]; do
+        _cm=0
+        while read _cd _cmnt _cr; do
+            [ "$_cmnt" = "$_cpt" ] && _cm=1
+        done < $PROC/mounts
+        [ $_cm = 1 ] && ours "$_cpt" "$_cpf" || break
+        umount "$_cpt" 2>/dev/null || { [ -x $D/bin/eqe_lab ] && $D/bin/eqe_lab umount "$_cpt" > /dev/null 2>&1; }
+        _ci=$((_ci + 1))
+    done
+    _cpz=$(zygote_pid)
+    if [ -n "$_cpz" ] && [ -x $D/bin/eqe_lab ] && [ -f $PROC/$_cpz/mounts ]; then
+        real_path "$_cpt_raw" $PROC/$_cpz/root
+        _cptz=$RP
+        _um=/system/bin/umount
+        [ -x "$_um" ] || _um=$(command -v umount 2>/dev/null)
+        _ci=0
+        while [ $_ci -lt 4 ]; do
+            _cm=0
+            while read _cd _cmnt _cr; do
+                [ "$_cmnt" = "$_cptz" ] && _cm=1
+            done < $PROC/$_cpz/mounts
+            [ $_cm = 1 ] && ours "$PROC/$_cpz/root$_cptz" "$_cpf" || break
+            [ -n "$_um" ] && $D/bin/eqe_lab ns $_cpz $_um "$_cptz" > /dev/null 2>&1 || $D/bin/eqe_lab ns $_cpz $D/bin/eqe_lab umount "$_cptz" > /dev/null 2>&1
+            _ci=$((_ci + 1))
+        done
+    fi
+}
+
 unmount_all() {
     lab_off
     _i=0
@@ -494,6 +748,35 @@ unmount_all() {
     mounted && ours $TARGET $OURS && return 1
     return 0
 }
+
+mod_is_disabled() {
+    [ -f $S/disabled ] && return 0
+    if [ -n "$EQE_TEST_ROOT" ]; then
+        [ -f "$EQE_TEST_ROOT/mod_disabled" ] && return 0
+        return 1
+    fi
+    _md=${MOD_DIR:-/data/hmgapi/mods/eq-engine}
+    [ -f "$_md/.disabled" ] && return 0
+    [ ! -d "$_md" ] && return 0
+    return 1
+}
+
+on_term() {
+    trap - TERM INT
+    if mod_is_disabled; then
+        reset_conv
+        stop_keeper_and_hold
+        unmount_cpw
+        if unmount_all; then OVERLAY=0; fi
+        STATE=off
+        REASON="stopped by HMG-API"
+        [ $GOOD = 0 ] && set_lastboot off
+        event "stopped on signal; overlays and converter reset"
+        write_status
+    fi
+    exit 0
+}
+trap 'on_term' TERM INT
 
 # (after 0.7.8) Once the zygote runs, NEMESIS 1.17's LivePatch has built its farms (from its script
 # at app_process, just before the zygote). A farm laid over /system/etc after the car start's
@@ -653,6 +936,43 @@ early_check() {
     chmod 644 $S/boot_timing
     event "timing: this step started at ${T_START} s (its process at ${T_PROC:-?} s), the overlay was in place at ${T_MOUNT} s; Android's audio server (pid ${_ms:-not found}) started at ${MS_START:-?} s and had loaded at ${T_CHECK:-?} s: $_fxt"
     if [ "$RESULT" = late ] && [ $FRESH = 0 ]; then
+        _tm_s=${T_MOUNT%%.*}
+        if [ -n "$_tm_s" ] && [ "$_tm_s" -lt 10 ] 2>/dev/null && [ "$(getprop sys.boot_completed)" != 1 ] && ! is_silent_parked_wake; then
+            conv_quality
+            setprop af.resampler.quality $CONV
+            echo "$_tm_s" > $S/expected_restart
+            chmod 644 $S/expected_restart
+            kill $_ms 2>/dev/null
+            _ri=0; _nms=""
+            while [ $_ri -lt 5 ]; do
+                sleep 1
+                _nms=$(ms_pid)
+                if [ -n "$_nms" ] && [ "$_nms" != "$_ms" ]; then
+                    fx_now $_nms
+                    [ "$FX" = ours ] && break
+                fi
+                _ri=$((_ri + 1))
+            done
+            if [ -n "$_nms" ] && [ "$_nms" != "$_ms" ]; then
+                rm -f $S/late_list $S/expected_restart
+                RESULT=reloaded_early
+                {
+                    echo "boot_id=$BID"
+                    echo "step_start=$T_START"
+                    echo "step_process=$T_PROC"
+                    echo "overlay_at=$T_MOUNT"
+                    echo "checked_at=$T_CHECK"
+                    echo "audio_server_pid=$_nms"
+                    echo "audio_server_start=$MS_START"
+                    echo "loaded_at_overlay=$FX_AT"
+                    echo "result=$RESULT"
+                    echo "fresh_install=$FRESH"
+                } > $S/boot_timing
+                chmod 644 $S/boot_timing
+                event "early cold-boot audio server ($_ms) read factory effects list before overlay at ${T_MOUNT} s; reloaded as pid $_nms before Android boot completed (EQ Engine active)"
+                return 0
+            fi
+        fi
         echo "$BID $_ms" > $S/late_list
         chmod 644 $S/late_list
         REASON="effects list overlay applied, but the audio server read its effects list before it: EQ Engine is not active until Android's audio is restarted (parked)"
@@ -664,6 +984,7 @@ early_check() {
 # NEMESIS (class main, about 2.9 s after power-on) and reads its effects list once, early. Until
 # the mount, this step does only what guards it, with shell builtins where it can (two md5s are
 # the exception): no event lines, no chmod, no housekeeping. Those come right after.
+if [ $FAST_MOUNTED = 0 ]; then
 up_at
 T_START=$UP_AT
 T_MOUNT=""
@@ -753,10 +1074,12 @@ else
             up_at
             T_MOUNT=$UP_AT
             snap_ms
+            [ -n "$FW_STAMP" ] && echo "$FW_STAMP" > $S/verified_fw
         else
             NM_STATE=refused; NM_REASON="the in-memory overlay could not be mounted"; NM_PHASE=refused
         fi
     fi
+fi
 fi
 
 # ---- Housekeeping (after the mount)
@@ -780,14 +1103,14 @@ _rb=""
 if [ "$_rb" != "$BID" ]; then
     # the previous start's timing and late-list note
     rm -f $S/late_list $S/boot_timing
-    rm -f $S/resampler.log $S/resampler.log.1 $S/resampler_now.log $S/last_restart $S/expected_restart $S/restart_as.log
+    rm -f $RES_LOG $RES_PID $S/resampler.log $S/resampler.log.1 $S/resampler_now.log $S/last_restart $S/expected_restart $S/restart_as.log
     rm -rf $S/restart.lock $S/cpwatch.lock
     # Lab tests and the 48 kHz switch are in memory: a new start has neither
-    rm -f $S/lab_active $S/lab_ended $S/rate48 $S/rate48_sent $S/output $S/keep.pid $S/af.txt $S/af_report.txt $S/report_af.txt
+    rm -f $S/lab_active $S/lab_ended $S/rate48 $S/rate48_sent $S/output $S/keep.pid $RAM/af.txt $S/af.txt $S/af_report.txt $S/report_af.txt
     # a car report's own files, left only when it was cut short
     rm -f $S/report_log.txt $S/report_dump.txt
     # Hold.java (48 kHz switches) does not outlive a car start
-    rm -rf $S/hold
+    rm -rf $HOLD_D $S/hold
     [ -f $S/output.log ] && mv $S/output.log $S/output.prev.log
     [ -f $S/lab_result ] && mv $S/lab_result $S/lab_result.prev
     # the CarPlay watch's mount is gone at a car start (act.sh cpwboot below lays it over again if
@@ -817,6 +1140,7 @@ else
     chmod 755 $D $D/lib $D/conf
     chmod 644 $LIB $OURS
     if ! mounted || [ "$(md5of $TARGET)" != "$EXPECT_OURS" ]; then
+        rm -f $S/verified_fw
         unmount_all
         stop_here refused "the overlay did not check out after mounting; removed it" refused
     fi
@@ -828,9 +1152,24 @@ else
     early_check
 fi
 
+mkdir -p $RAM $RAM/cpw $RAM/share 2>/dev/null
+chmod 755 $RAM $RAM/cpw $RAM/share 2>/dev/null
+sync_app_owner
+if [ "${BOOT_SYNCED_MOD:-0}" = 1 ] && [ ! -f $S/cpw_want ] && [ -x $D/bin/act.sh ]; then
+    _cpeq=1
+    if [ -f $SET/current.txt ]; then
+        while IFS='=' read -r _ck _cv; do
+            [ "$_ck" = cp_eq ] && [ "$_cv" = 0 ] && _cpeq=0
+        done < $SET/current.txt
+    fi
+    [ $_cpeq = 1 ] && EQE_CPW_NOTIFY=1 sh $D/bin/act.sh cpwatch 1 > $S/cpw_install.txt 2>&1 < /dev/null
+    [ -f $S/cpw_install.txt ] && chmod 644 $S/cpw_install.txt
+fi
 conv_quality
 setprop af.resampler.quality $CONV
-start_capture
+if ! is_silent_parked_wake; then
+    start_capture
+fi
 if [ "$CONV" = 4 ]; then
     event "audio converter: very high quality requested (af.resampler.quality=4, EQ Engine's tables)"
 elif [ "$CONV" = 3 ]; then
@@ -860,6 +1199,9 @@ LASTWD=0
 LASTCH=0
 LAB_GRACE=0
 CR48_AT=0
+BC_AT=""
+SILENT_DORMANT=0
+RUNWAY_NOTED=0
 while :; do
     NOW=$(up)
     if [ -f $S/disabled ]; then
@@ -943,7 +1285,20 @@ while :; do
     # only while not known)
     [ -z "$ZYPID" ] && ZYPID=$(zygote_pid)
     [ -n "$ZYPID" ] && [ "$FX_FARM" != "$ZYPID" ] && fx_farm_check
-    cap_check
+    if is_silent_parked_wake; then
+        if [ $SILENT_DORMANT = 0 ]; then
+            SILENT_DORMANT=1
+            stop_capture
+            stop_keeper_and_hold
+            event "silent parked wake detected: keeping EqService, logcat, and 48 kHz Hold dormant"
+        fi
+    else
+        if [ $SILENT_DORMANT = 1 ]; then
+            SILENT_DORMANT=0
+            event "cabin active: resuming EQ Engine audio monitoring"
+        fi
+        cap_check
+    fi
     if [ $GOOD = 0 ] && [ $OVERLAY = 1 ] && [ $MSR = 0 ] && [ $((NOW - APPLIED_AT)) -ge $GOOD_AFTER ] && \
        [ $((NOW - CR48_AT)) -ge $GOOD_AFTER ]; then
         GOOD=1
@@ -989,34 +1344,47 @@ while :; do
     # round, two processes every 5 s)
     if [ $GOOD = 0 ] || [ $((NOW - LASTCH)) -ge 60 ]; then
         LASTCH=$NOW
+        [ -f $RES_LOG ] && chmod 644 $RES_LOG
         [ -f $S/resampler.log ] && chmod 644 $S/resampler.log
         [ -f $S/resampler.log.1 ] && chmod 644 $S/resampler.log.1
     fi
     write_status
-    # Start the EQ service only after this start's status is written, so it never reads the
-    # previous run's status (for example "off" just after being turned back on).
-    if [ $SVC_STARTED = 0 ] && [ "$(getprop sys.boot_completed)" = 1 ]; then
-        SVC_STARTED=1
-        LASTWD=$NOW
-        event "Android has started; starting the EQ service: $(flat $(am startservice -n $SVC 2>&1))"
-        # (after 0.7.6) the boot step runs again when EQ Engine is turned back on: a keeper still
-        # running from before carries on (it follows the setting), so no second one cancels its
-        # track hold in the middle of a rate change
-        if keep_alive; then
-            event "48 kHz output keeper still running (pid $_kp): kept"
-        else
-            keep_start
-            event "48 kHz output keeper started"
+    if [ "$(getprop sys.boot_completed)" = 1 ]; then
+        [ -z "$BC_AT" ] && BC_AT=$NOW
+        sync_app_owner
+    fi
+    # Start the EQ service only after status is written, when NOT in a silent parked wake,
+    # and after the cold-boot AA/CarPlay connection runway (AA/CP TCP up, audio RUNNING, or +12 s).
+    if [ $SILENT_DORMANT = 0 ] && [ -n "$BC_AT" ]; then
+        _runway_ready=0
+        if [ $RUNWAY_WAIT -le 0 ] || [ $BC_AT -ge 60 ] || [ $((NOW - BC_AT)) -ge $RUNWAY_WAIT ] || pcm_running || proj_connected; then
+            _runway_ready=1
+        elif [ $RUNWAY_NOTED = 0 ]; then
+            RUNWAY_NOTED=1
+            event "deferring EqService and 48 kHz keeper for up to ${RUNWAY_WAIT} s cold-boot AA/CarPlay runway"
         fi
-        write_status
-    elif [ $SVC_STARTED = 1 ] && [ $((NOW - LASTWD)) -ge 60 ]; then
-        LASTWD=$NOW
-        if [ -z "$(app_running)" ]; then
-            event "the EQ service was not running; starting it again: $(flat $(am startservice -n $SVC 2>&1))"
-        fi
-        if ! keep_alive; then
-            keep_start
-            event "the 48 kHz output keeper was not running; started it again"
+        if [ $SVC_STARTED = 0 ] && [ $_runway_ready = 1 ]; then
+            SVC_STARTED=1
+            LASTWD=$NOW
+            _am_out=$(flat $(am startservice -n $SVC 2>&1))
+            event "Android has started; starting the EQ service: $_am_out"
+            if keep_alive; then
+                event "48 kHz output keeper still running (pid $_kp): kept"
+            else
+                keep_start
+                event "48 kHz output keeper started"
+            fi
+            write_status
+        elif [ $SVC_STARTED = 1 ] && [ $((NOW - LASTWD)) -ge 60 ]; then
+            LASTWD=$NOW
+            if [ -z "$(app_running)" ]; then
+                _am_re=$(flat $(am startservice -n $SVC 2>&1))
+                event "the EQ service was not running; starting it again: $_am_re"
+            fi
+            if ! keep_alive; then
+                keep_start
+                event "the 48 kHz output keeper was not running; started it again"
+            fi
         fi
     fi
     if [ $GOOD = 1 ]; then sleep 5; else sleep 2; fi

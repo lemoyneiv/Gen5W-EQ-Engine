@@ -1,0 +1,65 @@
+{
+  "id": "eq-engine",
+  "name": "EQ Engine",
+  "version": "0.8.4",
+  "hmgapi": ">=1.1.1",
+  "authors": [
+    "alexkozler",
+    "lemoyneiv"
+  ],
+  "license": "GPL-2.0-only",
+  "repo": "https://github.com/alexkozler/Gen5W-EQ-Engine",
+  "description": "System-wide 10-band graphic and 20-band parametric equalizer with ISO 226 Loudness, Positional Sound, CarPlay TinyALSA EQ, VHQ sinc resampler tables, and lossless 48 kHz output for Gen5W.",
+  "live": true,
+  "nemesis_conflicts": [
+    "eqengine"
+  ],
+  "apps": [
+    {
+      "apk": "app/EQEngine.apk",
+      "package": "com.eqengine.app"
+    }
+  ],
+  "services": [
+    {
+      "name": "boot",
+      "script": "bin/boot.sh",
+      "user": "root",
+      "start": "boot",
+      "restart": true
+    }
+  ],
+  "usb": [
+    "EQENGINE",
+    "EQENGINE_CURVES"
+  ],
+  "vehicle": {
+    "read": [
+      "power",
+      "doors.closed"
+    ]
+  },
+  "provides": {
+    "launcher": [
+      {
+        "title": "EQ Engine",
+        "package": "com.eqengine.app",
+        "class": ".MainActivity",
+        "icon": "icons/icon.png",
+        "icon_night": "icons/icon_night.png",
+        "icon_disabled": "icons/icon_disabled.png",
+        "icon_disabled_night": "icons/icon_disabled_night.png"
+      }
+    ],
+    "star_key": [
+      {
+        "id": "open",
+        "title": "EQ Engine",
+        "activity": {
+          "package": "com.eqengine.app",
+          "class": ".MainActivity"
+        }
+      }
+    ]
+  }
+}

@@ -1892,10 +1892,14 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         c.pending = sysprop("af.resampler.quality");
         c.pid = msPid;
         if (c.pid <= 0) return c;
-        for (String name : new String[] {"resampler.log.1", "resampler.log", "resampler_now.log"}) {
+        for (String path : new String[] {
+                "/dev/eqengine/resampler.log",
+                STATE + "/resampler.log.1",
+                STATE + "/resampler.log",
+                STATE + "/resampler_now.log"}) {
             BufferedReader r = null;
             try {
-                r = new BufferedReader(new FileReader(STATE + "/" + name));
+                r = new BufferedReader(new FileReader(path));
                 String line;
                 while ((line = r.readLine()) != null) {
                     if (line.indexOf("Could not open audio-resampler") >= 0) {
@@ -2094,7 +2098,7 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         }
     }
 
-    private static final String CPW = "/data/eqengine/cpw";
+    private static final String CPW = "/dev/eqengine/cpw";
 
     /** On the background thread. */
     private static CpwState readCpw() {

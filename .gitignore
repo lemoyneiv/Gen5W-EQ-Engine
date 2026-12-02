@@ -13,3 +13,12 @@ devtools/
 car-files/
 keys/
 tools/apktool/*.class
+
+# HMG-API build & staging outputs
+build-hmg/
+out/
+dist/
+eq-engine/app/
+eq-engine/lib/
+eq-engine/conf/
+eq-engine/bin/

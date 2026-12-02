@@ -31,7 +31,8 @@ final class Root {
         }
         Process p = null;
         try {
-            p = new ProcessBuilder(NEMESIS, "root", "-c", command).redirectErrorStream(true).start();
+            String nem = new File(NEMESIS).canExecute() ? NEMESIS : "/system/bin/nemesis";
+            p = new ProcessBuilder(nem, "root", "-c", command).redirectErrorStream(true).start();
             p.getOutputStream().close();
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             StringBuilder sb = new StringBuilder();

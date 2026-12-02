@@ -56,7 +56,7 @@ S
 #!/bin/sh
 read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; echo "$((u + $1)).10 50.00" > /tmp/eqeboot/proc/uptime
 [ -f /tmp/eqeboot/hook ] && . /tmp/eqeboot/hook
-/bin/sleep 0.02
+:
 S
     mkdir -p $T/props
     cat > $T/stubs/getprop <<'S'
@@ -123,11 +123,12 @@ S
     chmod +x $T/stubs/*; : > $T/stack; rm -f $T/setprop.log $T/am.log $T/logcat.log $T/keeper.log $T/cpwboot.log
 }
 runboot() {  # runs until the script exits or ~$1 simulated seconds pass
+    rm -f $T/stop
     # exec: $BP is the boot step itself, so the kill below stops it (a leftover run would write into the next test)
     ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper EQE_CPW_CMD=$T/stubs/cpwboot PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) &
     BP=$!
     # generous real-time budget: the scripts end by themselves (stop_here) in the tests that need it
-    i=0; while kill -0 $BP 2>/dev/null && [ $i -lt $(( ${1:-300} * 4 )) ]; do /bin/sleep 0.05; i=$((i+1)); done
+    i=0; while kill -0 $BP 2>/dev/null && [ ! -f $T/stop ] && [ $i -lt $(( ${1:-300} * 4 )) ]; do /bin/sleep 0.01; i=$((i+1)); done
     kill $BP 2>/dev/null; wait $BP 2>/dev/null
 }
 st() { sed -n "s/^$1=//p" $T/root/data/eqengine/state/status; }
@@ -214,7 +215,7 @@ echo "== 9. service restarted within the same start: no second mount"
 setup bootJ
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 130 ] && touch /tmp/eqeboot/stop' > $T/hook
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out1.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 200 ] && echo x > /tmp/eqeboot/root/data/eqengine/state/disabled' > $T/hook
 runboot 400
 ok "second run saw the overlay already in place" "grep -q 'already in place' $T/out.txt"
@@ -224,7 +225,7 @@ echo "== 9b. (after 0.7.6) the boot step run again in the same start (EQ Engine 
 setup bootJK; echo 1 > $T/props/sys.boot_completed
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 130 ] && touch /tmp/eqeboot/stop' > $T/hook
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out1.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 K1=$(cut -d' ' -f2 $T/keeper.log | head -n1)
 rm -f $T/stop
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 200 ] && touch /tmp/eqeboot/stop' > $T/hook
@@ -348,14 +349,14 @@ ok "turning off removes the marker and puts the converter back to 0" "[ ! -f $VS
 setup bootV1b; vhqsetup 1 good map
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 140 ] && touch /tmp/eqeboot/stop' > $T/hook
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done
 ok "while it runs, the marker for the filter is there (readable by the audio server)" "[ -f $VS/vhq_load ] && [ \"\$(stat -c %a $VS/vhq_load)\" = 644 ]"
 kill $P1; wait $P1 2>/dev/null
 
 setup bootV1c; vhqsetup 1 good nomap; mkdir -p $VS; echo 1 > $VS/vhq_load; ino0=$(stat -c %i $VS/vhq_load)
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 140 ] && touch /tmp/eqeboot/stop' > $T/hook
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 ok "a marker kept from the last start is rewritten in place, never removed (same file)" "[ -f $VS/vhq_load ] && [ \$(stat -c %i $VS/vhq_load) = $ino0 ]"
 setup bootV1d; vhqsetup 1 good nomap
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 160 ] && echo x > /tmp/eqeboot/root/data/eqengine/state/disabled' > $T/hook
@@ -371,7 +372,7 @@ echo "== 17. very high quality: tables fail their check -> high quality, no mark
 setup bootV2; vhqsetup 1 bad map
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 140 ] && touch /tmp/eqeboot/stop' > $T/hook
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 ok "falls back to 3, says why, no marker" "grep -q 'af.resampler.quality=3' $T/setprop.log && ! grep -q 'quality=4' $T/setprop.log && grep -q 'failed their check' $T/out.txt && [ ! -f $VS/vhq_load ]"
 
 echo "== 18. very high quality switched off (or never on): high quality, nothing loaded"
@@ -379,7 +380,7 @@ setup bootV3; vhqsetup 0 good map
 echo 'read u r < /tmp/eqeboot/proc/uptime; u=${u%%.*}; [ $u -ge 140 ] && touch /tmp/eqeboot/stop' > $T/hook
 mkdir -p $VS; echo 1 > $VS/vhq_load
 ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) & P1=$!
-while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 ok "setting 0: 3, a leftover marker is removed" "grep -q 'af.resampler.quality=3' $T/setprop.log && ! grep -q 'quality=4' $T/setprop.log && [ ! -f $VS/vhq_load ]"
 
 crashhook() {  # $1 $2 ... = uptimes of unexpected audio server restarts; stop at $STOPAT
@@ -391,7 +392,7 @@ crashhook() {  # $1 $2 ... = uptimes of unexpected audio server restarts; stop a
 }
 rununtilstop() {
     ( cd /; EQE_TEST_ROOT=$T/root EQE_PROC=$T/proc EQE_KEEP_CMD=$T/stubs/keeper EQE_CPW_CMD=$T/stubs/cpwboot PATH=$T/stubs:/usr/bin:/bin exec $SH $BOOT > $T/out.txt 2>&1 ) & P1=$!
-    while [ ! -f $T/stop ]; do /bin/sleep 0.05; done; kill $P1; wait $P1 2>/dev/null
+    while [ ! -f $T/stop ]; do /bin/sleep 0.01; done; kill $P1; wait $P1 2>/dev/null
 }
 
 echo "== 19. very high quality: one unexpected audio server restart steps it down to high quality"
@@ -748,3 +749,5 @@ rununtilstop
 ok "the farm shows another list: left alone, and said" "grep -q 'it is not the factory list: left alone' $VS/events.log && ! grep -q 'laid again' $VS/events.log && grep -qx 'another package list' $T/root/system/etc/audio_effects.conf"
 
 echo "$SH: $pass passed, $fail failed"
+
+[ "$fail" = 0 ]

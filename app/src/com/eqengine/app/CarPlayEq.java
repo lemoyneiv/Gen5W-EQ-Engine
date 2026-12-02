@@ -21,8 +21,8 @@ import java.nio.channels.FileChannel;
  * Reading the mapping is a memory read; the screen's thread does no file work.
  */
 final class CarPlayEq {
-    static final String CTL = "/data/eqengine/share/cp_eq.bin";
-    static final String LIVE = "/data/eqengine/cpw/live.bin";
+    static final String CTL = "/dev/eqengine/share/cp_eq.bin";
+    static final String LIVE = "/dev/eqengine/cpw/live.bin";
     private static final int CPE_MAGIC = 0x31455043, CPE_VERSION = 1, CPE_HDR = 6, CPE_NSET3 = 99, CPE_NSET4 = 101, CPE_NSET5 = 105;
     private static final int CPL_MAGIC = 0x314c5043, CPL_BYTES = 4096;
     /* cpl_live, as int32 indexes */

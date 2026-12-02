@@ -80,7 +80,7 @@
 #endif
 
 #ifndef CPW_DIR
-#define CPW_DIR "/data/eqengine/cpw"
+#define CPW_DIR "/dev/eqengine/cpw"
 #endif
 #ifndef CPW_TINYALSA
 #define CPW_TINYALSA "libtinyalsa.so"
@@ -105,7 +105,7 @@
 #endif
 /* EQ on CarPlay's music: the app's control file (cpeq.h), EQ Engine turned off, the control tick */
 #ifndef CPE_CTL
-#define CPE_CTL "/data/eqengine/share/cp_eq.bin"
+#define CPE_CTL "/dev/eqengine/share/cp_eq.bin"
 #endif
 #ifndef CPE_OFF
 #define CPE_OFF "/data/eqengine/state/disabled"

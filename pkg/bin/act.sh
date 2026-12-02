@@ -63,10 +63,17 @@ fi
 # (Tests use the PATH's.)
 MOUNT=mount
 [ -z "$EQE_TEST_ROOT" ] && [ -x /system/bin/mount ] && MOUNT=/system/bin/mount
+RAM=/dev/eqengine
+if [ -n "$EQE_TEST_ROOT" ]; then
+    RAM=${EQE_RAM_DIR:-$S}
+else
+    mkdir -p $RAM $RAM/cpw $RAM/share 2>/dev/null
+    chmod 755 $RAM 2>/dev/null
+fi
 # the audio server scan that the hold and the buffer check read (af_scan). The car report scans
 # into a file of its own: a report made during a hold could otherwise rewrite the keeper's file
 # between its two reads, and the hold would pass with nothing held (after 0.7.6).
-AF_F=$S/af.txt
+AF_F=$RAM/af.txt
 VHQLIB=$D/lib/libaudio-resampler.so
 VHQSUM=$D/conf/libaudio-resampler.md5
 # Lab tests (in-memory bind mounts, like the effects list; gone at the next car start)
@@ -102,7 +109,7 @@ MAIN_PCM=pcm2p
 # no switch while nothing plays until the main link has been free of other processes this long (s)
 OTHER_QUIET=${EQE_OTHER_QUIET:-60}
 # Hold.java (in the app's package) keeps the main output's tracks safe during a rate change
-HOLD_D=$S/hold
+HOLD_D=$RAM/hold
 HOLD_MAX=90
 APP_PROCESS=${EQE_APP_PROCESS:-/system/bin/app_process}
 
@@ -550,9 +557,11 @@ watch_on() {
     [ -f $HAL_V ] && { echo "this unit has $HAL_V, which Android would load instead; not starting the driver watch"; return 1; }
     [ -f $WATCH ] && [ -f $WATCHSUM ] || { echo "the driver watch is not installed"; return 1; }
     read _w < $WATCHSUM
-    [ "$(md5of $WATCH)" = "$_w" ] || { echo "the driver watch failed its check; not starting it"; return 1; }
-    [ "$(md5of $HAL_T)" = "$HAL_MD5" ] || {
-        echo "the factory audio driver is not the one this was built for (md5 $(md5of $HAL_T)); not starting the driver watch"
+    _watch_have=$(md5of $WATCH)
+    [ "$_watch_have" = "$_w" ] || { echo "the driver watch failed its check; not starting it"; return 1; }
+    _hal_have=$(md5of $HAL_T)
+    [ "$_hal_have" = "$HAL_MD5" ] || {
+        echo "the factory audio driver is not the one this was built for (md5 $_hal_have); not starting the driver watch"
         return 1
     }
     mkdir -p $D/lib/hal
@@ -570,7 +579,8 @@ watch_on() {
     chmod 755 $DRV
     chmod 644 $WATCH
     $MOUNT -o bind $WATCH $HAL_T || { echo "the driver watch could not be mounted"; return 1; }
-    [ "$(md5of $HAL_T)" = "$_w" ] || { unmount_at $HAL_T; echo "the driver watch did not check out after mounting; removed it"; return 1; }
+    _hal_mounted=$(md5of $HAL_T)
+    [ "$_hal_mounted" = "$_w" ] || { unmount_at $HAL_T; echo "the driver watch did not check out after mounting; removed it"; return 1; }
     return 0
 }
 
@@ -798,32 +808,32 @@ hms_now() {
 
 # hal_rate_lines from the time $1 (HHMMSS) on, without the log prefix, one per line
 hal_from() {
-    hal_rate_lines > $S/r48_hal.txt
+    hal_rate_lines > $RAM/r48_hal.txt
     while read -r _d _t _rest; do
         _c=${_t%%.*}
         _h=${_c%%:*}; _c=${_c#*:}
         _m=${_c%%:*}; _c=${_c#*:}
         [ "1$_h$_m$_c" -ge "1$1" ] 2>/dev/null || continue
         echo "${_rest#*): }"
-    done < $S/r48_hal.txt
-    rm -f $S/r48_hal.txt
+    done < $RAM/r48_hal.txt
+    rm -f $RAM/r48_hal.txt
 }
 
 # the newest driver line about its rate since the time $1
 hal_new() {
     _last=""
-    hal_from "$1" > $S/r48_haln.txt
-    while IFS= read -r _l; do _last=$_l; done < $S/r48_haln.txt
-    rm -f $S/r48_haln.txt
+    hal_from "$1" > $RAM/r48_haln.txt
+    while IFS= read -r _l; do _last=$_l; done < $RAM/r48_haln.txt
+    rm -f $RAM/r48_haln.txt
     [ -n "$_last" ] && echo "$_last"
 }
 
 # all driver lines about its rate since the time $1, joined by " | "
 hal_since() {
     _all=""
-    hal_from "$1" > $S/r48_haln.txt
-    while IFS= read -r _l; do _all="${_all:+$_all | }$_l"; done < $S/r48_haln.txt
-    rm -f $S/r48_haln.txt
+    hal_from "$1" > $RAM/r48_haln.txt
+    while IFS= read -r _l; do _all="${_all:+$_all | }$_l"; done < $RAM/r48_haln.txt
+    rm -f $RAM/r48_haln.txt
     echo "$_all"
 }
 
@@ -1170,7 +1180,7 @@ hold_begin() {
     hold_end
     # the hold is made of EQ Engine filters: none if the audio server read its effects list
     # before the boot step's overlay
-    if [ -n "$K_PID" ] && [ -f $PROC/$K_PID/maps ] && ! maps_has $K_PID libeqengine.so; then
+    if [ -f $S/late_list ] || { [ -n "$K_PID" ] && [ -f $PROC/$K_PID/maps ] && ! maps_has $K_PID libeqengine.so; }; then
         HOLD_WHY="EQ Engine's filter is not loaded in this audio server"
         HOLD_NOFX=1
         return 1
@@ -1417,8 +1427,15 @@ keep_idle() {
         out_log "nothing plays: putting 44.1 kHz back now"
         keep_change 44100 "44.1 kHz did not come back at the first try" "" wake
     fi
-    # another process took the main link meanwhile: tried again once it has been free for a while
-    [ -n "$HOLD_OTHER" ] && K_IDLED=""
+    # another process took the main link meanwhile, or SoundSettingApp/ModeManager still blocked
+    # media on cold boot: try once more after IDLE_AFTER (>= 8 s) when EQ Engine's filter is loaded
+    if [ -n "$HOLD_OTHER" ]; then
+        K_IDLED=""
+    elif [ -n "$K_HOLDFAIL" ] && [ -z "$HOLD_NOFX" ] && [ $IDLE_AFTER -ge 8 ] && [ "$K_IRETRY" != "$K_PID" ]; then
+        K_IRETRY=$K_PID
+        K_IDLED=""
+        K_SINCE=$UPNOW
+    fi
     return 0
 }
 
@@ -1526,6 +1543,8 @@ keep_check() {
 }
 
 keep_loop() {
+    trap 'hold_end; rm -f $KEEP_PID; exit 0' TERM INT
+    K_IRETRY=""
     echo $$ > $KEEP_PID
     chmod 644 $KEEP_PID
     if [ -f $OUTLOG ]; then
@@ -2008,7 +2027,10 @@ carplay_probe() {
 # app, so no session can be connected), and only if cp_session finds no connection.
 CPW=$D/lib/eqe_cpwatch.so
 CPWSUM=$D/conf/eqe_cpwatch.md5
-CPW_D=$D/cpw
+CPW_D=$RAM/cpw
+[ -n "$EQE_TEST_ROOT" ] && [ -z "$EQE_RAM_DIR" ] && CPW_D=$D/cpw
+SHARE_D=$RAM/share
+[ -n "$EQE_TEST_ROOT" ] && [ -z "$EQE_RAM_DIR" ] && SHARE_D=$D/share
 CPW_ST=$S/cpwatch
 CPW_T=$SYS/system/lib/libCarPlayAndroid.so
 # the copy the watch loads (the same path as CPS_COPY in cpwatch.c)
@@ -2243,7 +2265,8 @@ cpw_takeoff() {
                 _tn="$2; taken off, but the CarPlay app did not start again without it; restart the car (parked)"
             fi
         else
-            _tn="$2; taken off; the CarPlay app was not restarted ($(cp_conn $1)); restart the car (parked) to bring CarPlay back"
+            _cp_cnt=$(cp_conn $1)
+            _tn="$2; taken off; the CarPlay app was not restarted ($_cp_cnt); restart the car (parked) to bring CarPlay back"
         fi
     fi
     cpw_state failed "" "$_tn"
@@ -2546,10 +2569,12 @@ cpw_boot_fail() {
 # EQ on CarPlay's music (0.7.3): the folder the app writes the CarPlay watch's settings to
 # (share/cp_eq.bin, native/cpeq.h): the app's own, readable by the CarPlay app (another user)
 cpe_share() {
-    mkdir -p $D/share
-    _so=$(owner_of $D/settings)
-    [ -n "$_so" ] && chown $_so:$_so $D/share 2>/dev/null
-    chmod 755 $D/share
+    mkdir -p $SHARE_D
+    _so=""
+    [ -d $SYS/data/data/com.eqengine.app ] && _so=$(owner_of $SYS/data/data/com.eqengine.app)
+    [ -z "$_so" ] && _so=$(owner_of $D/settings)
+    [ -n "$_so" ] && chown $_so:$_so $SHARE_D 2>/dev/null
+    chmod 755 $SHARE_D
 }
 
 cpw_boot() {
@@ -3356,7 +3381,8 @@ CURVES_DIR=EQENGINE_CURVES
 # a carriage return, for a PC's line endings: the car's mksh has print but no printf (and the car
 # has no printf program; 0.6.11 on the car: "printf: not found"); dash and bash have printf
 CR=$(print -n '\r' 2>/dev/null)
-[ ${#CR} = 1 ] || CR=$(printf '\r' 2>/dev/null)
+[ ${#CR} = 1 ] || CR=$(echo -e '\r' 2>/dev/null)
+[ ${#CR} = 1 ] || CR=$(echo '\r')
 
 # the owner of $1 (toolbox ls -ld: mode, owner, group ...; a PC's ls has the link count first)
 owner_of() {
@@ -3564,7 +3590,12 @@ save)
             *) save_cp "$f" "cpw_${f##*/}.txt" ;;
         esac
     done
-    cat /data/nemesis/logs/eqengine/boot.log > boot_step.log 2>&1
+    [ -f $RAM/resampler.log ] && save_cp $RAM/resampler.log state_resampler.log.txt
+    if [ -f /data/hmgapi/logs/eq-engine/boot.log ]; then
+        cat /data/hmgapi/logs/eq-engine/boot.log > boot_step.log 2>&1
+    else
+        cat /data/nemesis/logs/eqengine/boot.log > boot_step.log 2>&1
+    fi
     for f in /data/nemesis/logs/*.log; do
         [ -f "$f" ] && save_cp "$f" "nemesis_${f##*/}"
     done
@@ -3677,6 +3708,15 @@ off)
     setprop af.resampler.quality 0
     # the boot step notices within 5 s; make sure the overlay is gone either way
     sleep 6
+    if [ -f $KEEP_PID ]; then
+        read _okp < $KEEP_PID
+        if [ -n "$_okp" ] && [ -f $PROC/$_okp/cmdline ]; then
+            read _okc < $PROC/$_okp/cmdline
+            case "$_okc" in *act.sh*) kill $_okp 2>/dev/null ;; esac
+        fi
+        rm -f $KEEP_PID
+    fi
+    hold_end
     i=0
     while mounted && ours $TARGET $D/conf/audio_effects.conf && [ $i -lt 5 ]; do
         umount $TARGET
@@ -3690,9 +3730,15 @@ off)
     ;;
 on)
     rm -f $S/disabled $S/strikes $S/lastboot $S/expected_restart
-    # stop first: a leftover instance would make "start" do nothing
-    $NEM service stop eqengine/boot > /dev/null 2>&1
-    $NEM service start eqengine/boot
+    HMG_CTL=${EQE_HMGAPID:-}
+    [ -z "$EQE_TEST_ROOT" ] && [ -z "$HMG_CTL" ] && [ -x /system/bin/hmgapid ] && HMG_CTL=/system/bin/hmgapid
+    if [ -n "$HMG_CTL" ]; then
+        $HMG_CTL service-stop eq-engine boot > /dev/null 2>&1
+        $HMG_CTL service-restart eq-engine boot
+    else
+        $NEM service stop eqengine/boot > /dev/null 2>&1
+        $NEM service start eqengine/boot
+    fi
     i=0
     while [ $i -lt 10 ]; do
         sleep 1
