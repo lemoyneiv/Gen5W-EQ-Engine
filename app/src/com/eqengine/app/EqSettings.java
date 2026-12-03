@@ -89,7 +89,6 @@ final class EqSettings {
     int bassLift = 350, bassLiftHz = Loudness.PRESET_BASS_HZ;       // the most bass lift (0.01 dB) and its shelf's midpoint
     int trebleLift = 150, trebleLiftHz = Loudness.PRESET_TREBLE_HZ; // the most treble lift and its shelf's midpoint
     int lowVol = 3, normalVol = 12;             // all of the lift up to this car volume, nothing from that one
-    boolean liftLowersPreamp = false;                 // headroom: false = the clip guard catches peaks, true = the preamp is lower by the largest lift, at every volume
     /** Loaded from settings another app version saved (or from none): detailed logging was reset. */
     boolean fromOtherVersion;
     /**
@@ -134,7 +133,6 @@ final class EqSettings {
         s.trebleLiftHz = trebleLiftHz;
         s.lowVol = lowVol;
         s.normalVol = normalVol;
-        s.liftLowersPreamp = liftLowersPreamp;
         return s;
     }
 
@@ -295,7 +293,7 @@ final class EqSettings {
     /**
      * The engine's settings parameter, little-endian: layout 5 (int32[105]: layout 4, then the loudness
      * lift playing now: the low shelf's gain in 0.01 dB and midpoint in Hz, the high shelf's) for
-     * 0.8.1's filter; layout 4 (int32[101]: layout 3 with each band's
+     * 0.8.2's filter; layout 4 (int32[101]: layout 3 with each band's
      * channel in its type's upper bits, then the stereo width and the mono bass) for 0.7.8's filter;
      * layout 3 (int32[99]: layout 2, then the mode,
      * the band count and 20 Expert bands) for 0.6.11's filter; layout 2 (int32[17], with the
@@ -311,8 +309,8 @@ final class EqSettings {
         v[1] = eqOn ? 1 : rest ? 2 : 0;
         int lo = layout >= 5 && liftOn ? clamp(Loudness.nowLo, 0, Loudness.BASS_MAX) : 0;
         int hi = layout >= 5 && liftOn ? clamp(Loudness.nowHi, 0, Loudness.TREBLE_MAX) : 0;
-        // (0.8.2) with "lower preamp" headroom the preamp is lower by the largest lift, at every volume
-        v[2] = clamp((rest ? 0 : preamp) - (layout >= 5 ? Loudness.preampCut(this) : 0), PRE_MIN, PRE_MAX);
+        // (0.8.5) the preamp is lower by the lift playing now (the larger of the two): headroom for it
+        v[2] = clamp((rest ? 0 : preamp) - Math.max(lo, hi), PRE_MIN, PRE_MAX);
         v[3] = guard ? 1 : 0;
         for (int i = 0; i < NB; i++) v[4 + i] = clamp(bands[i], BAND_MIN, BAND_MAX);
         v[14] = delayUs(true);
@@ -392,7 +390,7 @@ final class EqSettings {
             sb.append(", width ").append(width).append("%, mono bass ").append(monoHz > 0 ? "below " + monoHz + " Hz" : "off");
         if (liftOn)
             sb.append(", loudness now ").append(Loudness.db(Loudness.nowLo)).append(" / ").append(Loudness.db(Loudness.nowHi))
-                    .append(liftLowersPreamp ? " (preamp lower by " + db(Loudness.preampCut(this)) + " dB)" : "");
+                    .append(" (preamp lower by ").append(db(Loudness.preampCut(this))).append(" dB)");
         if (expert) {
             sb.append(", Expert, ").append(xb.size()).append(" bands:");
             for (int[] b : xb) {
@@ -501,7 +499,6 @@ final class EqSettings {
                     else if (k.equals("lift_treble_hz")) s.trebleLiftHz = clamp(Integer.parseInt(v), 2000, 16000);
                     else if (k.equals("lift_low")) s.lowVol = clamp(Integer.parseInt(v), 0, Loudness.VOL_MAX);
                     else if (k.equals("lift_normal")) s.normalVol = clamp(Integer.parseInt(v), 0, Loudness.VOL_MAX);
-                    else if (k.equals("lift_lowers_preamp")) s.liftLowersPreamp = "1".equals(v);
                     else if (k.equals("mono_bass")) {
                         int m = Integer.parseInt(v);
                         s.monoHz = m <= 0 ? 0 : clamp(m, 40, 250);
@@ -654,7 +651,6 @@ final class EqSettings {
         sb.append("lift_treble_hz=").append(trebleLiftHz).append('\n');
         sb.append("lift_low=").append(lowVol).append('\n');
         sb.append("lift_normal=").append(normalVol).append('\n');
-        sb.append("lift_lowers_preamp=").append(liftLowersPreamp ? 1 : 0).append('\n');
         sb.append("app=").append(MainActivity.VERSION).append('\n');
         sb.append("bands=");
         for (int i = 0; i < NB; i++) sb.append(i == 0 ? "" : ",").append(bands[i]);

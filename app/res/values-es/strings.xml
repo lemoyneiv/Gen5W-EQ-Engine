@@ -88,12 +88,7 @@
     <string name="loud_shelf_below">shelf por debajo de %1$s</string>
     <string name="loud_shelf_above">shelf por encima de %1$s</string>
     <string name="loud_headroom">Margen</string>
-    <string name="loud_head_guard_chip">Anticlip</string>
-    <string name="loud_head_preamp_chip">Bajar preamp</string>
-    <string name="loud_head_preamp">Con Loudness, todo suena %1$s dB más bajo a cualquier volumen</string>
-    <string name="loud_head_guard">El anticlip baja los picos fuertes (ahora %1$s dB)</string>
-    <string name="loud_head_guard_idle">El anticlip baja los picos fuertes (ahora en reposo)</string>
-    <string name="loud_head_guard_off">Anticlip inactivo (página EQ): los picos fuertes pueden saturar</string>
+    <string name="loud_head_follow">El preamp baja tanto como el realce actual</string>
 
     <!-- ==== Settings page -->
     <string name="set_title">Ajustes</string>

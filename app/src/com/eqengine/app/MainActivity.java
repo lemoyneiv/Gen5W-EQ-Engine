@@ -47,7 +47,7 @@ import java.util.Locale;
  */
 public class MainActivity extends Activity implements Engine.Listener, EqPanel.Listener, NavRail.Listener,
         CarView.Listener, HSlider.Listener, XPanel.Listener, WSlider.Listener, LoudGraph.Listener {
-    static final String VERSION = "0.8.4";
+    static final String VERSION = "0.8.5";
     private static final String ACT = "sh /data/eqengine/bin/act.sh";
     private static final String STATE = BootStatus.STATE_DIR;
     private static final String LAB = "/data/eqengine/lab";
@@ -139,9 +139,8 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
     // the Loudness page
     private MSwitch swLoud;
     private TextView liftOnLabel, liftReadout, lowValue, normalValue, bassLiftValue, bassLiftSub, bassLiftHz, trebleLiftValue,
-            trebleLiftSub, trebleLiftHz, loudHeadSub;
+            trebleLiftSub, trebleLiftHz, loudHeadValue, loudHeadSub;
     private final TextView[] liftPresetChips = new TextView[Loudness.PRESET_NAMES.length];
-    private final TextView[] loudHeadChips = new TextView[2];
     private LoudGraph loudGraph;
     /** Undo: the EQ as it was before each change (newest first), and what a change in progress started from. */
     private final ArrayDeque<EqSettings> undo = new ArrayDeque<EqSettings>();
@@ -468,7 +467,7 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
 
     /**
      * When the sample lead frames after the first of a buffer processed at processedAt (uptime ms) is
-     * heard (0.8.1): Android's mixer and CarPlay both write while the link's buffer is full, so a
+     * heard (0.8.2): Android's mixer and CarPlay both write while the link's buffer is full, so a
      * buffer's first sample plays after the link's whole buffer (hw_params' buffer_size). Without
      * that figure, as before: the link's delay sampled once a second (or 150 ms).
      */
@@ -558,7 +557,7 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         long now = SystemClock.uptimeMillis();
         if (liveLogAt == 0) liveLogAt = now;
         if (now - liveLogAt >= 60000) {
-            // 0.8.1: how the live view keeps up, for the logs (the timing model is checked against the link's delay)
+            // 0.8.2: how the live view keeps up, for the logs (the timing model is checked against the link's delay)
             EqLog.i(String.format(Locale.US, "live view (last %d s): %s; %d readings shown; link buffer %d frames at %d Hz "
                     + "(%.1f ms; the link's delay sampled %s ms); shown %d ms after the frame starts",
                     (now - liveLogAt) / 1000, (s.expert ? liveX : live).drawStats(), liveLateN, snap.linkBuf, snap.linkRate,
@@ -637,7 +636,7 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         if (src.length() > 0) extra += "  ·  " + src;
         String name = L.say(s.name());
         if (s.expert) name += "  ·  " + L.s(s.xb.size() == 1 ? R.string.eq_sub_bands_one : R.string.eq_sub_bands_many, s.xb.size());
-        // 0.8.1: the loudness lift playing now, in the live view strip's color
+        // 0.8.2: the loudness lift playing now, in the live view strip's color
         int lo = Loudness.nowLo, hi = Loudness.nowHi;
         loudShown = lo + 100000 * hi;
         int[] cpv = engine.cpLive();
@@ -1442,12 +1441,6 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         loudChanged("range (dragged)", done);
     }
 
-    private void setLoudHead(boolean preamp) {
-        if (s.liftLowersPreamp == preamp) return;
-        s.liftLowersPreamp = preamp;
-        loudChanged("headroom", true);
-    }
-
     /** The readout and the graph's volume line (also called by the engine's fast poll while the page is shown). */
     private void updateLiftReadout() {
         if (liftReadout == null) return;
@@ -1467,13 +1460,10 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         setText(liftReadout, t);
         liftReadout.setTextColor(s.liftOn ? Ui.ON_SURFACE : Ui.ON_SURFACE_VAR);
         loudGraph.setValues(s.liftOn, s.bassLift, s.trebleLift, s.lowVol, s.normalVol, vol);
-        int mg = guardNow();
-        String g = mg < 9990
-                ? L.s(R.string.loud_head_guard, String.format(Locale.US, "%.1f", 20 * Math.log10(Math.max(1, mg) / 10000.0)))
-                : L.s(R.string.loud_head_guard_idle);
-        setText(loudHeadSub, s.liftLowersPreamp
-                ? L.s(R.string.loud_head_preamp, String.format(Locale.US, "%.1f", Math.max(s.bassLift, s.trebleLift) / 100.0))
-                : s.guard ? g : L.s(R.string.loud_head_guard_off));
+        // 0.8.5: the headroom the lift takes now (the preamp follows the lift)
+        int cut = Loudness.preampCut(s);
+        setText(loudHeadValue, L.num(Loudness.cutDb(cut)));
+        loudHeadValue.setTextColor(cut > 0 ? Ui.ON_SURFACE : Ui.ON_SURFACE_VAR);
     }
 
     private void updateLoudViews() {
@@ -1489,8 +1479,6 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         setText(trebleLiftSub, L.s(R.string.loud_shelf_above, Loudness.hz(s.trebleLiftHz)));
         setText(trebleLiftHz, L.num(Loudness.hz(s.trebleLiftHz)));
         for (int i = 0; i < liftPresetChips.length; i++) Ui.chipSelected(liftPresetChips[i], s.liftPreset == i);
-        Ui.chipSelected(loudHeadChips[0], !s.liftLowersPreamp);
-        Ui.chipSelected(loudHeadChips[1], s.liftLowersPreamp);
         updateLiftReadout();
     }
 
@@ -1647,20 +1635,11 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         hr.setGravity(Gravity.CENTER_VERTICAL);
         hr.setPadding(0, dp(10), 0, 0);
         hr.addView(Ui.text(this, L.s(R.string.loud_headroom), 18, Ui.ON_SURFACE, false), lp(0, WRAP, 1f));
-        String[] hn = {L.s(R.string.loud_head_guard_chip), L.s(R.string.loud_head_preamp_chip)};
-        for (int i = 0; i < 2; i++) {
-            final boolean pre = i == 1;
-            loudHeadChips[i] = Ui.chip(this, hn[i], new View.OnClickListener() {
-                public void onClick(View v) {
-                    setLoudHead(pre);
-                }
-            });
-            LinearLayout.LayoutParams cl = lp(WRAP, dp(42), 0);
-            cl.setMargins(i == 0 ? 0 : dp(8), 0, 0, 0);
-            hr.addView(loudHeadChips[i], cl);
-        }
+        // 0.8.5: no choice any more: the preamp follows the lift (the value is the headroom taken now)
+        loudHeadValue = Ui.text(this, "", 19, Ui.ON_SURFACE, true);
+        hr.addView(loudHeadValue);
         sc.addView(hr);
-        loudHeadSub = Ui.text(this, "", 15, Ui.ON_SURFACE_VAR, false);
+        loudHeadSub = Ui.text(this, L.s(R.string.loud_head_follow), 15, Ui.ON_SURFACE_VAR, false);
         loudHeadSub.setPadding(0, dp(8), 0, 0);
         loudHeadSub.setSingleLine(true);
         loudHeadSub.setEllipsize(TextUtils.TruncateAt.END);
@@ -1686,7 +1665,7 @@ public class MainActivity extends Activity implements Engine.Listener, EqPanel.L
         boolean[] userHas = new boolean[EqSettings.USER_SLOTS];
         long lastRestart = -1;
         int latencyMs = -1;
-        /** 0.8.1: the main link's buffer (frames) and rate, for when the live view's readings are heard (0: not known). */
+        /** 0.8.2: the main link's buffer (frames) and rate, for when the live view's readings are heard (0: not known). */
         int linkBuf, linkRate;
         /** This start is the install's: its audio server cannot have EQ Engine's filter yet. */
         boolean justInstalled;

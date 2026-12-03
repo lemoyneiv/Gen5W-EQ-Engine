@@ -23,7 +23,8 @@ final class Engine {
     static final int P_STATS = 2, P_VERSION = 3, P_SETTINGS = 10, P_RESPONSE = 11, P_GAINS = 12, P_VHQ = 13,
             P_SPECTRUM = 14, P_LEVEL = 15, P_PEAK = 16, P_SPECTRA = 17;
     /**
-     * 0x32A = this filter (0.8.4: a large change of the curve crossfades, a change of the seat delay glides, and it fades
+     * 0x32B = this filter (0.8.5: the clip guard holds 20 ms after a peak and recovers over 300 ms; driven as 0x32A);
+     * 0x32A = 0.8.4's filter (a large change of the curve crossfades, a change of the seat delay glides, and it fades
      *         out when turned off);
      * 0x329 = an earlier form of it (the seat delay's glide alone), driven alike;
      * 0x328 = 0.8.2's filter (the EQ's bands off and the rest on, eq_on 2);
@@ -38,16 +39,16 @@ final class Engine {
      * 0x310 = 0.5 filter (adds P_VHQ); 0x300 = 0.4 filter. The older ones stay in the audio server
      * after an update until it restarts, so they are still driven (without the new parts).
      */
-    static final int LIB_VERSION = 0x32A, LIB_VERSION_GLIDE = 0x329, LIB_VERSION_082 = 0x328, LIB_VERSION_081 = 0x327, LIB_VERSION_078 = 0x326, LIB_VERSION_077 = 0x325, LIB_VERSION_076 = 0x324, LIB_VERSION_074 = 0x323, LIB_VERSION_0611 = 0x322, LIB_VERSION_0610 = 0x321, LIB_VERSION_066 = 0x320, LIB_VERSION_05 = 0x310,
+    static final int LIB_VERSION = 0x32B, LIB_VERSION_084 = 0x32A, LIB_VERSION_GLIDE = 0x329, LIB_VERSION_082 = 0x328, LIB_VERSION_081 = 0x327, LIB_VERSION_078 = 0x326, LIB_VERSION_077 = 0x325, LIB_VERSION_076 = 0x324, LIB_VERSION_074 = 0x323, LIB_VERSION_0611 = 0x322, LIB_VERSION_0610 = 0x321, LIB_VERSION_066 = 0x320, LIB_VERSION_05 = 0x310,
             LIB_VERSION_04 = 0x300;
     static final int NRESP = 96, NSTATS = 28, NSPEC = 48;
     static final int RESP_NONE = 0x80000000;
     private static final long TICK_MS = 3000, STATS_MS = 250, SUMMARY_MS = 30000, SUMMARY_QUIET_MS = 600000;
     /** How often the screen reads the filter: Status tiles only, the EQ page's meter, or the meter and the live view. */
     static final int POLL_STATS = 0, POLL_METER = 1, POLL_LIVE = 2;
-    /* (0.8.1: the live view's every 30 ms, was 40: the filter keeps its newest three analyses, one a 1024 frames) */
+    /* (0.8.2: the live view's every 30 ms, was 40: the filter keeps its newest three analyses, one a 1024 frames) */
     private static final long[] POLL_MS = {250, 50, 30};
-    /** 0.8.1: the filter's newest analyses at most (EQE_PARAM_SPECTRA's SPEC_HIST). */
+    /** 0.8.2: the filter's newest analyses at most (EQE_PARAM_SPECTRA's SPEC_HIST). */
     private static final int SPEC_HIST = 3;
 
     interface Listener {
@@ -237,7 +238,7 @@ final class Engine {
         return spectra;
     }
 
-    /** 0.8.1's filter: its newest three analyses in one read; an older one: its newest (centred on its buffer's first sample). */
+    /** 0.8.2's filter: its newest three analyses in one read; an older one: its newest (centred on its buffer's first sample). */
     private int[][] readSpectra() {
         if (loudLib(libVersion)) {
             int[] v = readInts(P_SPECTRA, 4 + SPEC_HIST * (3 + NSPEC));
@@ -283,14 +284,14 @@ final class Engine {
         return loudLib(v) || v == LIB_VERSION_078;
     }
 
-    /** 0.8.1: filters that take settings layout 5 (the loudness lift). */
+    /** 0.8.2: filters that take settings layout 5 (the loudness lift). */
     static boolean loudLib(int v) {
         return restLib(v) || v == LIB_VERSION_081;
     }
 
     /** 0.8.2: filters that can turn off the EQ's bands alone (Loudness and Positional Sound go on playing). */
     static boolean restLib(int v) {
-        return v == LIB_VERSION || v == LIB_VERSION_GLIDE || v == LIB_VERSION_082;
+        return v == LIB_VERSION || v == LIB_VERSION_084 || v == LIB_VERSION_GLIDE || v == LIB_VERSION_082;
     }
 
     /** The running audio server has a filter that plays Loudness and Positional Sound with the EQ off too. */
@@ -506,7 +507,7 @@ final class Engine {
         leaveNow();
         boolean off = false;
         try {
-            off = fade && libVersion == LIB_VERSION && fx.setEnabled(false) == AudioEffect.SUCCESS;
+            off = fade && (libVersion == LIB_VERSION || libVersion == LIB_VERSION_084) && fx.setEnabled(false) == AudioEffect.SUCCESS;
         } catch (Throwable t) {
             EqLog.e("turning the filter off failed", t);
         }
@@ -570,7 +571,7 @@ final class Engine {
         return push(false);
     }
 
-    /** liftOnly: only the loudness lift changed (0.8.1), so the Easy graph's response is not read again (it has no lift). */
+    /** liftOnly: only the loudness lift changed (0.8.2), so the Easy graph's response is not read again (it has no lift). */
     private int push(boolean liftOnly) {
         lastPushAt = System.currentTimeMillis();
         // the CarPlay watch's EQ gets the same settings, whether Android's filter is attached or not
@@ -610,8 +611,7 @@ final class Engine {
         k = k * 1301 + s.trebleLift;
         k = k * 16001 + s.trebleLiftHz;
         k = k * 46 + s.lowVol;
-        k = k * 46 + s.normalVol;
-        return k * 2 + (s.liftLowersPreamp ? 1 : 0);
+        return k * 46 + s.normalVol;
     }
 
     private final VolumeWatch.Listener volListener = new VolumeWatch.Listener() {
@@ -619,10 +619,6 @@ final class Engine {
             loudVol = vol;
             loudHow = how;
             loudVolAt = android.os.SystemClock.uptimeMillis();
-            // the first volume read: headroom by a lower preamp starts with it, whatever the lift is
-            boolean first = !Loudness.volumeKnown;
-            Loudness.volumeKnown = true;
-            if (first && settings.liftOn && settings.liftLowersPreamp) push(true);
             loudTarget(how);
             Listener l = listener;
             if (l != null) l.onEngine();

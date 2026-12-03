@@ -154,7 +154,7 @@ static void set_easy4(int width_pct, int mono_hz) {
     eq_set[100] = mono_hz;
 }
 
-/* 0.8.1, layout 5: layout 4 (width as recorded, no mono bass), then the loudness lift: the low
+/* 0.8.2, layout 5: layout 4 (width as recorded, no mono bass), then the loudness lift: the low
    shelf's gain (0.01 dB) and midpoint (Hz), the high shelf's */
 static void set_easy5(int lo_cdb, int lo_hz, int hi_cdb, int hi_hz) {
     set_easy4(100, 0);
@@ -365,7 +365,7 @@ int cpa_eq(void) {
     snprintf(what, sizeof(what), "the live file: processing at 44100 Hz, 1024-frame buffers, the output peak (%d, a +6 dB tone: about 6538), the settings in use, processing time (%d ns)",
              L.blk_peak, L.avg_ns);
     CHECK(ok && L.state == CPL_PROCESSING && L.why == CPE_WHY_NONE && L.rate == 44100 && L.frames == 1024 && L.blk_seq >= 30 &&
-              L.blk_peak > 6400 && L.blk_peak < 6700 && L.ctl_seq == (int32_t)eq_seq && L.avg_ns > 0 && L.lib == 0x32A,
+              L.blk_peak > 6400 && L.blk_peak < 6700 && L.ctl_seq == (int32_t)eq_seq && L.avg_ns > 0 && L.lib == 0x32B,
           what);
     snprintf(what, sizeof(what), "the live view: analysed (%u), its strongest band is the one at 1 kHz (band %d, %.1f dBFS)", L.spec_seq,
              best, L.spec[best] / 100.0);
@@ -454,7 +454,7 @@ int cpa_eq(void) {
     g = gain_db(8192);
     snprintf(what, sizeof(what), "layout 4: width 0 %% (mono) with mono bass: the left %.2f dB (-2.50 +-0.1)", g);
     CHECK(fabs(g - 20 * log10(0.75)) < 0.1, what);
-    /* 9c. (0.8.1) a layout 5 control file: the loudness lift, +12 dB below 300 Hz and +12 dB above
+    /* 9c. (0.8.2) a layout 5 control file: the loudness lift, +12 dB below 300 Hz and +12 dB above
        2 kHz, on the 1 kHz test tone: the two shelves' skirts */
     set_easy5(1200, 300, 1200, 2000);
     write_ctl(ctl, 1, 0);

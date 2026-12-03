@@ -10,7 +10,7 @@
  *   [4] live_until: CLOCK_MONOTONIC ms (Android's uptimeMillis) until which the live view is wanted
  *   [5] 0
  *   [6 ..] the EQ settings, exactly what the app sends Android's filter (eqengine.c eqe_settings:
- *          layout 5, CPE_NSET values, for a watch from 0.8.1 on (with the loudness lift); layout 4,
+ *          layout 5, CPE_NSET values, for a watch from 0.8.2 on (with the loudness lift); layout 4,
  *          CPE_NSET4 values, for a watch from 0.7.8 on; layout 3, CPE_NSET3 values, which every watch
  *          takes; the app writes layout 5 only to a watch whose cpl_live.lib is 0x327 or later and
  *          layout 4 only to one whose lib is 0x326 or later; eq_on 2, the EQ's bands off and the rest on, only
@@ -28,7 +28,7 @@
 #define CPE_MAGIC 0x31455043u   /* "CPE1" */
 #define CPE_VERSION 1
 #define CPE_HDR 6               /* int32 values before the settings */
-#define CPE_NSET 105            /* the filter's settings (layout 5, 0.8.1) */
+#define CPE_NSET 105            /* the filter's settings (layout 5, 0.8.2) */
 #define CPE_NSET4 101           /* layout 4 (0.7.8 .. 0.8.0) */
 #define CPE_NSET3 99            /* layout 3 (0.7.3 .. 0.7.7) */
 

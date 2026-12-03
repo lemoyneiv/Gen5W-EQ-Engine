@@ -82,18 +82,7 @@ chmod 755 "$HERE/eq-engine/bin/"* "$HERE/eq-engine/open.sh"
 
 # Deterministic mod_stamp across staged payload so boot.sh fast-paths normal boots in <15ms
 STAMP=$(cd "$HERE/eq-engine" && sha256sum lib/*.so conf/* bin/* | sha256sum | cut -d' ' -f1)
-echo "0.8.4-$STAMP" > "$HERE/eq-engine/lib/mod_stamp"
-
-if [ ! -f "$HERE/car-files/audio_effects.conf" ]; then
-    mkdir -p "$HERE/car-files"
-    python3 - "$HERE/pkg/conf/audio_effects.conf" "$HERE/car-files/audio_effects.conf" <<'PY'
-import hashlib, pathlib, sys
-ours = pathlib.Path(sys.argv[1]).read_bytes().splitlines(True)
-stock = b"".join(ours[:8] + ours[12:69] + ours[74:])
-assert hashlib.md5(stock).hexdigest() == "4d98c1b38bd1d9eaf929d9b616c0d118"
-pathlib.Path(sys.argv[2]).write_bytes(stock)
-PY
-fi
+echo "0.8.5-$STAMP" > "$HERE/eq-engine/lib/mod_stamp"
 
 echo "== 3. Running EQ Engine ASan/UBSan C filter, VHQ resampler, CarPlay watch & shell suites =="
 export ASAN_OPTIONS=detect_leaks=0
@@ -105,7 +94,7 @@ sh "$HERE/native/cpwtest/run.sh"
 EQE_CAR="$HERE/car-files" bash "$HERE/tests/boot/run.sh" dash
 sh "$HERE/test-hmgapi.sh"
 
-echo "== 4. Checking HMG-API points, head-unit shell commands & signing eq-engine 0.8.4 =="
+echo "== 4. Checking HMG-API points, head-unit shell commands & signing eq-engine 0.8.5 =="
 python3 "$HMGAPI_SDK/bin/check-points.py" "$HERE/eq-engine"
 sh "$HMGAPI_SDK/bin/check-scripts.sh" "$HERE/eq-engine"
 PKG_OUT=$(OUT="$HERE/out" sh "$HMGAPI_SDK/bin/mkmodpkg.sh" "$HERE/eq-engine" "$HMGAPI_KEY")
@@ -114,9 +103,9 @@ SIGNED_ZIP=$(echo "$PKG_OUT" | tail -1)
 OUT="$HERE/out" sh "$HMGAPI_SDK/bin/mknemesismod.sh" "$SIGNED_ZIP"
 
 mkdir -p "$HERE/dist"
-cp "$SIGNED_ZIP" "$HERE/dist/eq-engine-v0.8.4.hmgapi.zip"
-cp "$HERE/out/dist/eq-engine-0.8.4-nemesis-package.zip" "$HERE/dist/eq-engine-v0.8.4-nemesis-package.zip"
-python3 - "$HERE/eq-engine/open.sh" "$HERE/dist/eq-engine-v0.8.4-nemesis-package.zip" <<'PY'
+cp "$SIGNED_ZIP" "$HERE/dist/eq-engine-v0.8.5.hmgapi.zip"
+cp "$HERE/out/dist/eq-engine-0.8.5-nemesis-package.zip" "$HERE/dist/eq-engine-v0.8.5-nemesis-package.zip"
+python3 - "$HERE/eq-engine/open.sh" "$HERE/dist/eq-engine-v0.8.5-nemesis-package.zip" <<'PY'
 import sys, zipfile
 open_bytes = open(sys.argv[1], "rb").read()
 pkg = sys.argv[2]

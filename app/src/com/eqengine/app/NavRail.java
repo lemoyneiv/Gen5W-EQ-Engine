@@ -161,7 +161,7 @@ final class NavRail extends View {
             break;
         }
         case LOUDNESS: {
-            // (0.8.1) an ear seen from the side with two sound waves, after Material Symbols' "Ear Sound"
+            // (0.8.2) an ear seen from the side with two sound waves, after Material Symbols' "Ear Sound"
             // (drawn here: a 24-unit grid, the ear's centre at 9, 9; one unit u)
             float u = 0.95f * d, ox = cx - 13 * u, oy = cy - 12 * u;
             stroke(color, 2f * u);

@@ -11,7 +11,7 @@ import java.util.Locale;
  *
  * The presets' lifts are calculated from ISO 226 by tools/loudness/iso226_presets.py, not measured in
  * any car: Gentle, Moderate and Strong are music 5, 10 and 15 dB quieter than at the normal volume
- * (0.8.1's 10, 20 and 30 dB were too much in the first car they played in). Their volumes, 3 and 12,
+ * (10, 20 and 30 dB quieter were too much in the first car they played in). Their volumes, 3 and 12,
  * are about what suited that car; how many dB a step of the car's volume is has not been measured,
  * and the steps are not equal (about 1.5 times larger at volume 5 than at 10 on this unit).
  *
@@ -39,8 +39,6 @@ final class Loudness {
 
     /** The lift playing now (0.01 dB), eased by the engine; 0 when loudness is off. Main thread writes, any thread reads. */
     static volatile int nowLo, nowHi;
-    /** The car's volume has been read (headroom by a lower preamp waits for that: without a volume there is no lift). */
-    static volatile boolean volumeKnown;
 
     private Loudness() {}
 
@@ -85,9 +83,19 @@ final class Loudness {
         return choices[0];
     }
 
-    /** Headroom by a lower preamp: how far the preamp goes down (0.01 dB), the same at every volume: the largest lift. */
+    /**
+     * Headroom (0.8.5): how far the preamp goes down (0.01 dB) for the lift: the larger of the two lifts playing now, so
+     * the lift never pushes music that already peaks at full scale past it, and the clip guard stays idle. It follows the
+     * volume with the lift (eased with it): all of it at and below the low volume, none from the normal one. Until 0.8.4
+     * this was a choice: the clip guard (the default, which then limited most of the time on loud music) or the largest
+     * lift off the preamp at every volume.
+     */
     static int preampCut(EqSettings s) {
-        return s.liftOn && s.liftLowersPreamp && volumeKnown ? Math.max(s.bassLift, s.trebleLift) : 0;
+        return s.liftOn ? Math.max(clampLift(nowLo, BASS_MAX), clampLift(nowHi, TREBLE_MAX)) : 0;
+    }
+
+    private static int clampLift(int v, int max) {
+        return v < 0 ? 0 : v > max ? max : v;
     }
 
     static String hz(int hz) {
@@ -98,10 +106,14 @@ final class Loudness {
         return String.format(Locale.US, "+%.1f dB", cdb / 100.0);
     }
 
+    /** A cut of the preamp (0.01 dB) as the Loudness page shows it: −3.5 dB, or 0.0 dB. */
+    static String cutDb(int cdb) {
+        return String.format(Locale.US, cdb > 0 ? "−%.1f dB" : "%.1f dB", cdb / 100.0);
+    }
+
     static String describe(EqSettings s) {
         return (s.liftOn ? "on" : "off") + " " + PRESET_NAMES[Math.max(0, Math.min(3, s.liftPreset))] + ": bass " + db(s.bassLift)
                 + " below " + hz(s.bassLiftHz) + ", treble " + db(s.trebleLift) + " above " + hz(s.trebleLiftHz)
-                + ", low volume " + s.lowVol + ", normal volume " + s.normalVol + ", headroom "
-                + (s.liftLowersPreamp ? "lower preamp" : "clip guard");
+                + ", low volume " + s.lowVol + ", normal volume " + s.normalVol;
     }
 }

@@ -822,7 +822,7 @@ static void *eq_thread(void *arg) {
     for (;;) {
         int32_t b[CPE_HDR + CPE_NSET];
         eqe_settings s;
-        /* 0.8.1: layout 5 (the loudness lift), or layout 4 (0.7.8 .. 0.8.0) or 3 from an older app */
+        /* 0.8.2: layout 5 (the loudness lift), or layout 4 (0.7.8 .. 0.8.0) or 3 from an older app */
         size_t len = read_ctl(b, sizeof(b));
         int ok = (len == sizeof(b) || len == (CPE_HDR + CPE_NSET4) * sizeof(int32_t) ||
                   len == (CPE_HDR + CPE_NSET3) * sizeof(int32_t)) && (uint32_t)b[0] == CPE_MAGIC &&

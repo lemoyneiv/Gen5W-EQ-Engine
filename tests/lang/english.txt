@@ -130,12 +130,7 @@ live_guard	e5da841803	99266c0d66	e77f4e61d8	219efc55ce
 live_output	4bed336194	2df41b9a3a	fbd00e76b7	13058e583d
 live_silent	b32285bf14	90a2fba33f	ca456ebf8e	896d35d65f
 loud_bass	99cb7df6d0	30b192ad0b	a5e87ccf8b	a5e87ccf8b
-loud_head_guard	b1a85a7a7e	ac1d6dc41c	dc9f537e6e	b5f59028c0
-loud_head_guard_chip	0d765e4077	1d4fc3a617	de3779192c	8451e9fde6
-loud_head_guard_idle	7154a7ce33	d9f7297fae	fa61ee654c	5d153cf454
-loud_head_guard_off	69248f58e4	6b596e99f7	f6ff67b5b6	70bf74d181
-loud_head_preamp	2d5d9edca0	b9fbc4aa7a	0dbf751366	330484e023
-loud_head_preamp_chip	5d7204fd74	cf55301901	b66f6d3aa9	2efc52ce57
+loud_head_follow	02c5892bbc	344f22c3e1	e7718e6f30	604f311324
 loud_headroom	39deaf8871	a18d8fe305	d9ef1a1d5b	2916581636
 loud_low	a124947cbd	437ac8ceeb	5146422c4f	bb90d11dd0
 loud_next_start	d5877815d1	459c66ea13	dcc8beb6ed	7ade3cb6b8

@@ -87,12 +87,7 @@
     <string name="loud_shelf_below">plateau sous %1$s</string>
     <string name="loud_shelf_above">plateau au-dessus de %1$s</string>
     <string name="loud_headroom">Marge</string>
-    <string name="loud_head_guard_chip">Limiteur</string>
-    <string name="loud_head_preamp_chip">Préampli réduit</string>
-    <string name="loud_head_preamp">Loudness activé : tout est %1$s dB moins fort, à tout volume</string>
-    <string name="loud_head_guard">Le limiteur abaisse les crêtes (%1$s dB en ce moment)</string>
-    <string name="loud_head_guard_idle">Le limiteur abaisse les crêtes (au repos en ce moment)</string>
-    <string name="loud_head_guard_off">Limiteur désactivé (page EQ) : les crêtes peuvent être écrêtées</string>
+    <string name="loud_head_follow">Le préampli baisse de la valeur du renfort actuel</string>
 
     <!-- ==== Settings page -->
     <string name="set_title">Réglages</string>

@@ -229,7 +229,7 @@ int main(void) {
 
     /* ---- parameter checks */
     int32_t ver = 0;
-    CHECK(get_param(h, EQE_PARAM_VERSION, &ver, 4, &got) == 0 && ver == 0x32A);
+    CHECK(get_param(h, EQE_PARAM_VERSION, &ver, 4, &got) == 0 && ver == 0x32B);
     {
         /* very high quality loader: the marker was there at the first call, so the PC build of
            libaudio-resampler.so is loaded and its status is readable */
@@ -420,7 +420,7 @@ int main(void) {
         CHECK(c->clipped > 0);
         int32_t st[EQE_STATS_COUNT];
         CHECK(get_param(h, EQE_PARAM_STATS, st, sizeof(st), &got) == 0 && got == sizeof(st));
-        CHECK(st[0] == 3 && st[1] == 44100 && st[19] == 0x32A && st[6] == 70 && st[16] > 0 && st[23] == 1);
+        CHECK(st[0] == 3 && st[1] == 44100 && st[19] == 0x32B && st[6] == 70 && st[16] > 0 && st[23] == 1);
         AELI.release_effect(h);
     }
 
@@ -838,7 +838,7 @@ int main(void) {
                 m.eq_on = 0;
                 CHECK(apply(h, m) == 0);
                 long fr = 0, wrong = 0;
-                for (; fr < 60000 && c->processing; fr += 1024) {
+                for (; fr < 240000 && c->processing; fr += 1024) {
                     for (int i = 0; i < 2048; i++) si[i] = (int16_t)(rnd() * 60000 - 30000);
                     audio_buffer_t ib = { 1024, { si } }, ob = { 1024, { so } };
                     (*h)->process(h, &ib, &ob);
@@ -1387,23 +1387,69 @@ int main(void) {
         AELI.release_effect(h);
     }
 
-    /* ---- the guard's sliding minimum equals a scan of the look-ahead window */
-    {
-        h = make(44100, mix, mix, N, 0);
+    /* ---- the guard's sliding minimum equals a scan of its window (0x32B: the look-ahead plus the 20 ms hold) */
+    for (int ri = 0; ri < 2; ri++) {
+        double rate = ri ? 48000 : 44100;
+        h = make(rate, mix, mix, N, 0);
         c = (eqe_ctx *)h;
-        double win[LA];
-        for (int i = 0; i < LA; i++) win[i] = 1.0;
+        int gw = c->gw;
+        static double win[GQ_N];
+        for (int i = 0; i < gw; i++) win[i] = 1.0;
         int same = 1;
         for (int t = 0; t < 200000; t++) {
             double req = rnd() < 0.7 ? 1.0 : 0.3 + 0.7 * rnd();
             if (t % 5000 < 300) req = 0.5 + 0.0001 * (t % 300); /* rising runs */
-            win[t % LA] = req;
+            if (t % 7000 > 1200 && t % 7000 < 2500) req = 1.0;  /* gaps longer than the window */
+            win[t % gw] = req;
             double scan = 1.0;
-            for (int i = 0; i < LA; i++) if (win[i] < scan) scan = win[i];
+            for (int i = 0; i < gw; i++) if (win[i] < scan) scan = win[i];
             if (guard_min_push(c, req) != scan) same = 0;
         }
-        printf("guard minimum over the look-ahead: queue matches a full scan for 200000 samples: %s\n", same ? "yes" : "NO");
-        CHECK(same);
+        printf("guard minimum over %d samples at %.0f Hz (look-ahead %d + hold %d): queue matches a full scan for 200000 samples: %s\n",
+               gw, rate, LA, gw - LA, same ? "yes" : "NO");
+        CHECK(same && gw == LA + (int)floor(0.020 * rate + 0.5));
+        AELI.release_effect(h);
+    }
+
+    /* ---- the clip guard holds 20 ms after a peak, then recovers with a 300 ms time constant (0x32B) */
+    for (int ri = 0; ri < 2; ri++) {
+        double rate = ri ? 48000 : 44100;
+        h = make(rate, mix, mix, N, 0);
+        enable(h, &reply);
+        apply(h, mk(1, 600, 1, NULL)); /* +6 dB preamp, flat bands */
+        c = (eqe_ctx *)h;
+        enum { SB = 32 };
+        static int16_t gb[2 * SB];
+        audio_buffer_t ib = { SB, { gb } };
+        int loud = (int)(0.4 * rate), quiet = (int)(1.6 * rate);
+        double ph = 0.0, gmin = 1.0, g_at_hold = 0.0, g_at_rel = 0.0, g_end = 0.0, over_hold = 0.0;
+        /* the gain is in the input's time: the last loud sample's request leaves the window gw samples later, then the
+           look-ahead's average comes up over LA samples before the release starts */
+        int at_hold = loud + (int)(0.019 * rate), at_rel = loud + c->gw + LA + (int)(GUARD_REL_S * rate);
+        uint32_t clipped0 = c->clipped;
+        for (int n = 0; n < loud + quiet; n += SB) {
+            for (int i = 0; i < SB; i++) {
+                double a = (n + i < loud ? 0.9 : 0.25) * 32767.0 * sin(ph);
+                ph += 2.0 * EQE_PI / 48.0; /* 48 samples a cycle: every peak the same at both rates */
+                gb[2 * i] = gb[2 * i + 1] = (int16_t)floor(a + 0.5);
+            }
+            (*h)->process(h, &ib, &ib);
+            int end = n + SB;
+            if (end > (int)(0.05 * rate) && end <= loud && c->g2 < gmin) gmin = c->g2;
+            if (end > loud && end <= at_hold && c->g2 - gmin > over_hold) over_hold = c->g2 - gmin;
+            if (end >= at_hold && g_at_hold == 0.0) g_at_hold = c->g2;
+            if (end >= at_rel && g_at_rel == 0.0) g_at_rel = c->g2;
+            g_end = c->g2;
+        }
+        /* +6 dB on a 0.9 sine (rate / 48: 919 Hz or 1 kHz) asks for 1 / (0.9 * 1.995) = 0.557 */
+        double want_rel = 1.0 - (1.0 - gmin) * exp(-1.0);
+        printf("clip guard at %.0f Hz: gain %.4f while limiting (want about 0.557), %.4f 19 ms after the last loud sample "
+               "(moved up %.6f within the hold), %.4f one time constant later (want %.4f), %.6f at the end; clipped %u\n",
+               rate, gmin, g_at_hold, over_hold, g_at_rel, want_rel, g_end, c->clipped - clipped0);
+        CHECK(fabs(gmin - 1.0 / (0.9 * pow(10.0, 0.3))) < 0.01);
+        CHECK(over_hold < 1e-9 && fabs(g_at_hold - gmin) < 1e-9);
+        CHECK(fabs(g_at_rel - want_rel) < 0.01);
+        CHECK(g_end > 0.98 && c->clipped == clipped0);
         AELI.release_effect(h);
     }
 

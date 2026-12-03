@@ -15,11 +15,11 @@ import java.util.Locale;
  * Drawn behind the EQ face, at the same size (EqPanel in Easy mode, XPanel in Expert mode): the
  * output meter (Easy's column 11) and, when the Live switch is on, the live view: how loud each
  * part of the range is (48 bands, 20 Hz .. 20 kHz) as a filled shape on the face's frequency
- * axis. Only this view is redrawn as the music moves (0.8.1: at every screen frame while the live
+ * axis. Only this view is redrawn as the music moves (0.8.2: at every screen frame while the live
  * view is on, else about 20 times a second); the sliders and curves in front of it are not.
- * The readings come lined up with what is heard (Delay); here they get meter-like movement: (0.8.1)
+ * The readings come lined up with what is heard (Delay); here they get meter-like movement: (0.8.2)
  * an instant rise, so a drum hit shows the moment it is heard, and a slower fall, so the shape does
- * not flicker. 0.8.1: the loudness lift playing in that reading is drawn as a violet strip along the
+ * not flicker. 0.8.2: the loudness lift playing in that reading is drawn as a violet strip along the
  * top of the shape (how much of it the lift added at each frequency), fading downward.
  */
 final class LiveLayer extends View {
@@ -48,7 +48,7 @@ final class LiveLayer extends View {
      */
     private static final float SPEC_BOT_DB = -72f, SPEC_TOP_DB = -6f;
     private static final float FALL_MS = 300f, SPEC_FALL_MS = 350f;
-    /** The loudness strip's color (0.8.1): not the EQ curve's orange, the live view's blue or Side's green. */
+    /** The loudness strip's color (0.8.2): not the EQ curve's orange, the live view's blue or Side's green. */
     static final int LOUD_COLOR = android.graphics.Color.rgb(199, 146, 234);
 
     private final Geometry panel;
@@ -76,14 +76,14 @@ final class LiveLayer extends View {
     private final float[] specX = new float[Engine.NSPEC];
     private long specAt;
     private boolean specVisible;
-    /** 0.8.1: the loudness lift in the reading shown, dB per band (null: none). */
+    /** 0.8.2: the loudness lift in the reading shown, dB per band (null: none). */
     private float[] lift;
     // the meter's texts in the shown language (the guard's made when its value changes), and their sizes
     private final String sSilent, sOutput, sAvg;
     private String guardText = "";
     private float guardDb;
     private float fitTs, fitCx, silentSize, outputSize, subSize;
-    // 0.8.1: drawing counted, for the log (frames and their time)
+    // 0.8.2: drawing counted, for the log (frames and their time)
     private int drawn;
     private long drawNs, drawMaxNs;
 
@@ -120,7 +120,7 @@ final class LiveLayer extends View {
         for (int b = 0; b < spec.length; b++) spec[b] = SPEC_BOT_DB - 10f;
     }
 
-    /** (0.8.1) up at once, down smoothly */
+    /** (0.8.2) up at once, down smoothly */
     private static float ease(float from, float to, float dtMs) {
         if (to > from) return to;
         return from + (to - from) * (float) (1.0 - Math.exp(-dtMs / FALL_MS));
@@ -245,7 +245,7 @@ final class LiveLayer extends View {
         c.save();
         c.clipRect(gl, panel.specTop(), gr, bot);
         c.drawPath(fill, pSpecFill);
-        // 0.8.1: the loudness lift: from the top of the shape down by the lift at each band (the
+        // 0.8.2: the loudness lift: from the top of the shape down by the lift at each band (the
         // shape is the output, lift included), stronger in its upper half, so it fades downward
         float[] lf = lift;
         if (lf != null && lf.length == spec.length) {

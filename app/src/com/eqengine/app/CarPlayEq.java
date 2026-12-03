@@ -59,7 +59,7 @@ final class CarPlayEq {
     // ------------------------------------------------------------------ the control file
 
     /**
-     * 0.7.8: the settings layout the watch in the CarPlay app takes: 5 (0.8.1: the loudness lift) from a
+     * 0.7.8: the settings layout the watch in the CarPlay app takes: 5 (0.8.2: the loudness lift) from a
      * watch with filter 0x327, 4 (stereo width, mono bass, mid/side bands) from one with 0x326, else 3
      * (every watch takes it; the CarPlay app keeps the watch it loaded at the car start, so an older
      * one runs until the next).

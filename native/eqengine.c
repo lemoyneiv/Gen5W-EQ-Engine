@@ -23,8 +23,10 @@
  *   2048 samples from the old filters to the new ones; preamp changes are smoothed; EQ on/off
  *   crossfades over 2048 samples.
  * - Clip guard: a 64-sample look-ahead peak limiter (stereo-linked) at full scale: it only acts
- *   on samples the EQ or preamp pushed past 16-bit full scale, ramps down over the look-ahead
- *   and recovers over about 80 ms. A flat EQ with 0 dB preamp leaves the audio bit-identical.
+ *   on samples the EQ or preamp pushed past 16-bit full scale, ramps down over the look-ahead,
+ *   holds that gain for 20 ms after the peak and recovers over about 300 ms (0x32B; it was about
+ *   80 ms with no hold, which moved the gain within each bass cycle and with every beat).
+ *   A flat EQ with 0 dB preamp leaves the audio bit-identical.
  *   Off = plain clipping at full scale (counted in the stats).
  * - Dither: triangular (TPDF) +-1 LSB, only for samples that were actually changed.
  * - EQ off is bit-exact: the input comes out unchanged, only delayed by the 63-sample look-ahead
@@ -63,7 +65,9 @@
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, TAG, __VA_ARGS__)
 
-#define EQE_LIB_VERSION 0x0000032A /* 0x32A (0.8.4): a large change of the curve crossfades the old and the new
+#define EQE_LIB_VERSION 0x0000032B /* 0x32B (0.8.5): the clip guard holds its gain 20 ms after a peak and recovers with a
+                                         300 ms time constant (was none and 80 ms); settings as 0x32A;
+                                      0x32A (0.8.4): a large change of the curve crossfades the old and the new
                                          filters (also the EQ's bands off and on, eq_on 1 <-> 2); the filter turned on or off
                                          while music plays fades; settings as 0x328;
                                       0x329: an earlier form of 0x32A (a change of the seat delay glides instead of a crossfade);
@@ -165,6 +169,9 @@ static void vhq_status(int32_t *v);
 #define LA 64                   /* look-ahead length; delay is LA - 1 samples */
 #define EDGE_FROM (-(LA + DMAX)) /* turned on, it waits until the look-ahead and the seat delay are full of sound */
 #define GUARD_THR 1.0           /* full scale (-32768/32768): untouched 16-bit audio never triggers it */
+#define GUARD_HOLD_S 0.020      /* 0x32B: the gain stays down this long after the peak's sample */
+#define GUARD_REL_S 0.300       /* 0x32B: then comes back up with this time constant */
+#define GQ_N 2048               /* the guard's queue: the look-ahead plus the hold, up to 96 kHz (a power of two) */
 #define BAND_Q 1.4142135623730951
 #define DMAX 512                /* delay line length (samples) */
 /* a change of the seat delay glides one step of 1/DSUB sample each sample; between whole samples the
@@ -306,8 +313,9 @@ typedef struct eqe_ctx {
     double dbuf[2][DMAX], xbuf[2][DMAX]; /* processed, and (0x329) the input: a crossfade's dry sound */
     int dpos;
     int dcur[2], dtgt[2];      /* the delay playing and the one it glides to, in 1/DSUB samples */
-    gq_t gq[LA];               /* requested gains of the last LA samples that can still be the minimum */
+    gq_t gq[GQ_N];             /* requested gains of the last gw samples that can still be the minimum */
     int gq_head, gq_n;
+    int gw;                    /* 0x32B: the window, the look-ahead plus the hold (samples) */
     uint32_t gq_clock;         /* sample counter for the queue */
     double box[LA];
     double boxsum;
@@ -548,7 +556,10 @@ static void prepare_matrix(eqe_ctx *c) {
 static void prepare_rate(eqe_ctx *c) {
     prepare_matrix(c);
     c->pre_k = 1.0 - exp(-1.0 / (0.010 * c->rate));
-    c->krel = 1.0 - exp(-1.0 / (0.080 * c->rate));
+    c->krel = 1.0 - exp(-1.0 / (GUARD_REL_S * c->rate));
+    int hold = (int)floor(GUARD_HOLD_S * c->rate + 0.5);
+    if (hold > GQ_N - 1 - LA) hold = GQ_N - 1 - LA;
+    c->gw = LA + hold;
 }
 
 static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -675,24 +686,26 @@ static void reset_guard(eqe_ctx *c) {
     c->boxsum = LA;
     c->box_low = 0;
     c->gq_head = c->gq_n = 0;
+    if (c->gw < LA) c->gw = LA; /* no rate yet: the look-ahead alone */
     c->li = 0;
     c->g2 = 1.0;
 }
 
-/* Adds this sample's requested gain to the look-ahead window and returns the smallest request of
- * the last LA samples (1.0 when none asked for less). The same as scanning the window, in O(1)
- * per sample on average. */
+/* Adds this sample's requested gain to the window and returns the smallest request of the last gw
+ * samples (1.0 when none asked for less): the look-ahead (LA) plus the hold (0x32B), so the gain a
+ * peak asked for stays until the hold has passed it. The same as scanning the window, in O(1) per
+ * sample on average. */
 static inline double guard_min_push(eqe_ctx *c, double req) {
     uint32_t t = ++c->gq_clock;
-    /* drop requests that left the window (older than LA samples) */
-    while (c->gq_n > 0 && t - c->gq[c->gq_head].t >= LA) {
-        c->gq_head = (c->gq_head + 1) & (LA - 1);
+    /* drop requests that left the window (older than gw samples) */
+    while (c->gq_n > 0 && t - c->gq[c->gq_head].t >= (uint32_t)c->gw) {
+        c->gq_head = (c->gq_head + 1) & (GQ_N - 1);
         c->gq_n--;
     }
     if (req < 1.0) {
         /* drop newer-but-larger requests from the back: they can never be the minimum again */
-        while (c->gq_n > 0 && c->gq[(c->gq_head + c->gq_n - 1) & (LA - 1)].v >= req) c->gq_n--;
-        int at = (c->gq_head + c->gq_n) & (LA - 1);
+        while (c->gq_n > 0 && c->gq[(c->gq_head + c->gq_n - 1) & (GQ_N - 1)].v >= req) c->gq_n--;
+        int at = (c->gq_head + c->gq_n) & (GQ_N - 1);
         c->gq[at].v = req;
         c->gq[at].t = t;
         c->gq_n++;

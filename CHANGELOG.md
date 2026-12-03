@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.8.5
+
+All the changes from 0.8.4. Tested on the Ioniq 5 (260903) with Android Auto and CarPlay.
+
+### Clip guard: distortion and pumping while it limits
+
+- The problem, up to 0.8.4: after turning a peak down, the guard brought its gain back up with an 80 ms time
+  constant and no hold. Most music already peaks at full scale, so with any boost and the preamp at 0 the guard
+  limited on almost every beat. At that speed the gain moved within each bass cycle, which distorted the bass, and
+  the whole sound went down and up with every kick drum.
+- The fix: after a peak, the guard now holds its gain for 20 ms, then brings it back with a 300 ms time constant.
+  Its look-ahead and its delay are unchanged. CarPlay's EQ has the same guard.
+
+### Loudness: Headroom setting removed
+
+- The problem, in 0.8.4: Headroom's default, Clip guard, left no room for the lift, so on loud recordings the clip
+  guard limited most of the time, with the problems above. The other setting, Lower preamp, lowered everything by
+  the largest lift at every volume, also at volumes where none of it plays.
+- Removed: the Headroom setting (Clip guard / Lower preamp) and its texts in every language. A saved Headroom setting
+  is ignored.
+- Changed: the preamp is always lowered by the larger of the two lifts playing at the current volume, and follows
+  them as the volume changes: all of the lift at and below the Low volume, none from the Normal volume. The preamp
+  slider and the saved preamp do not change; the Loudness page's Headroom row shows the current cut.
+
+### Loudness: the wrong car volume during navigation prompts and with nothing playing
+
+- The problem, up to 0.8.4: Loudness used the volume of whatever the factory audio service named as playing. During
+  a navigation prompt that was the prompt's volume, so the lift followed the prompt's volume until it ended. With
+  nothing playing it was -1, so music that started then played without the lift until the next reading.
+- The fix: a reading counts only when it is the music's own (Android Auto's or CarPlay's stream, or a volume equal to
+  the music volume groups the service keeps). Otherwise Loudness takes the music volume groups' volume when they
+  agree, or keeps the last one.
+
+### Other
+
+- The filter is 0x32B.
+
 ## 0.8.4
 
 All the changes from 0.8.2. Tested on the Ioniq 5 (260903) with Android Auto: an update over 0.8.2, Loudness,

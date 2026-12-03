@@ -86,12 +86,7 @@
     <string name="loud_shelf_below">%1$s 아래 셸프</string>
     <string name="loud_shelf_above">%1$s 위 셸프</string>
     <string name="loud_headroom">헤드룸</string>
-    <string name="loud_head_guard_chip">클립 가드</string>
-    <string name="loud_head_preamp_chip">프리앰프 낮춤</string>
-    <string name="loud_head_preamp">켜져 있는 동안 모든 음량에서 %1$s dB 작게 재생됩니다</string>
-    <string name="loud_head_guard">클립 가드가 큰 피크를 낮춥니다 (현재 %1$s dB)</string>
-    <string name="loud_head_guard_idle">클립 가드가 큰 피크를 낮춥니다 (현재 대기 중)</string>
-    <string name="loud_head_guard_off">클립 가드 꺼짐(EQ 페이지): 큰 피크가 클리핑될 수 있습니다</string>
+    <string name="loud_head_follow">현재 보정량만큼 프리앰프를 낮춥니다</string>
 
     <!-- Settings page -->
     <string name="set_title">설정</string>

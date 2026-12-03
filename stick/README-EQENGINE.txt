@@ -1,4 +1,4 @@
-EQ Engine 0.8.4 (NEMESIS package "eqengine")
+EQ Engine 0.8.5 (NEMESIS package "eqengine")
 ===========================================
 
 A 10-band EQ (or a parametric one with up to 20 bands), clip guard,
@@ -142,19 +142,20 @@ Pages (rail on the left)
   volume and below all of it plays; from the Normal volume up none of it
   does; in between it changes smoothly (drag the two points on the graph, or
   use - and +). Bass and Treble set how much at most, and from where (tap the
-  frequency to change it). Headroom: with Clip guard the clip guard turns
-  loud peaks down when the lift makes them too large (on loud recordings
-  that is much of the time); Lower preamp plays everything lower by the
-  largest lift, the same at every volume.
+  frequency to change it). Headroom: the preamp goes down by the larger
+  of the two lifts playing now (all of it at and below the Low volume,
+  none from the Normal one), so the lift has room and the clip guard
+  should seldom have to turn loud recordings down for it (in PC tests).
+  Turn the car's volume up a step if you miss the level.
   - The amounts of Gentle, Moderate and Strong are calculated from the ISO
     226 standard (equal-loudness contours) for music 5, 10 and 15 dB quieter
     than at the normal volume; they were not measured in any car. Their
     volumes (Low 3, Normal 12) are about what suited one car: set them to
     what you use, and the amounts to taste.
   - EQ Engine reads the car's volume from the factory audio service (it
-    changes nothing there; seen with Android Auto so far). Not part of User
-    1-4 or Undo; Android Auto, CarPlay and Bluetooth audio; it plays with the
-    EQ switch off too.
+    changes nothing there; seen with Android Auto and CarPlay so far). Not
+    part of User 1-4 or Undo; Android Auto, CarPlay and Bluetooth audio; it
+    plays with the EQ switch off too.
 - Settings:
   - Language (top right): English, Korean, French or Spanish. Automatic follows
     the head unit's language; when that is another one, EQ Engine asks once.

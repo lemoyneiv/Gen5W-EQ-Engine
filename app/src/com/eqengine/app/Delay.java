@@ -3,7 +3,7 @@ package com.eqengine.app;
 /**
  * Lines the live view and the meter up with what is heard. The filter reports each buffer when it
  * processes it; the speakers play it about one hardware buffer later (about 0.15 s on the test
- * car). This keeps the last readings with the time each is heard (0.8.1: worked out by the caller)
+ * car). This keeps the last readings with the time each is heard (0.8.2: worked out by the caller)
  * and hands back the one that is playing at a given time.
  */
 final class Delay {
@@ -15,7 +15,7 @@ final class Delay {
 
     /**
      * A reading: seq (the filter's counter), when it is heard (uptime ms), the values. Repeats and older
-     * ones are ignored (0.8.1: the filter hands over its newest three at once); a counter that went far
+     * ones are ignored (0.8.2: the filter hands over its newest three at once); a counter that went far
      * back is a new filter, and starts again.
      */
     void add(int seq, long processedAt, int[] v) {

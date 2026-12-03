@@ -65,17 +65,16 @@ It is a plain NEMESIS package. It is **not** an HMG-API mod and does not need HM
 alongside it, including HMG-API's wireless CarPlay and Android Auto package
 ([how](https://github.com/alexkozler/Gen5W-EQ-Engine/wiki/EQ-on-CarPlay#with-other-add-ons)).
 
-**Current version: 0.8.4**: 0.8.2 plus the app in [four languages](https://github.com/alexkozler/Gen5W-EQ-Engine/wiki/Settings#language), a
-[Positional Sound](https://github.com/alexkozler/Gen5W-EQ-Engine/wiki/Positional-Sound) page that simply moves the sound left or right, changes of sound
-that glide or crossfade where they could be heard as a step, and messages that stay until saving logs or
-another long action is done. 0.8.4 was tested on the Ioniq 5 below with Android Auto. What changed:
-[CHANGELOG.md](CHANGELOG.md).
+**Current version: 0.8.5**: 0.8.4 plus a clip guard that distorts the bass far less and pumps less while it limits,
+[Loudness](https://github.com/alexkozler/Gen5W-EQ-Engine/wiki/Loudness) that lowers the preamp by the lift playing now instead of
+leaving the room to the clip guard, and Loudness keeping the music's volume during navigation prompts and while nothing
+plays. 0.8.5 was tested on the Ioniq 5 below with Android Auto and CarPlay. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Verified vehicles
 
 | Car | Region | Audio system | Head unit software | Tested with |
 |---|---|---|---|---|
-| 2022 Hyundai Ioniq 5 SEL | USA | Standard (non-Bose) | 260903 | 0.8.4: Android Auto (0.7.8 on 260507: Android Auto, CarPlay) |
+| 2022 Hyundai Ioniq 5 SEL | USA | Standard (non-Bose) | 260903 | 0.8.5: Android Auto, wired and wireless CarPlay (0.7.8 on 260507: Android Auto, CarPlay) |
 | 2024 Hyundai Ioniq 6 Preferred AWD | Canada | Bose | 260903 | 0.6.6: Android Auto |
 | 2025 Hyundai Ioniq 6 Limited | USA | Bose | 260903 | 0.6.6: Android Auto |
 | 2022 Genesis G70 3.3T Sport AWD | Canada | Lexicon | 260903 | 0.7.6: Android Auto, CarPlay (wired and wireless) |

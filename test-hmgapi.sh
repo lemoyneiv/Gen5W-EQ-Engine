@@ -15,7 +15,7 @@ for ic in icon.png icon_night.png icon_disabled.png icon_disabled_night.png; do
     check "eq-engine launcher tile $ic exists" yes "$(test -f "$M/icons/$ic" && echo yes || echo no)"
 done
 DEX_STRINGS=$(unzip -p "$M/app/EQEngine.apk" classes.dex | strings)
-has "EQEngine.apk embeds version 0.8.4" "0.8.4" "$DEX_STRINGS"
+has "EQEngine.apk embeds version 0.8.5" "0.8.5" "$DEX_STRINGS"
 has "EQEngine.apk includes VolumeWatch loudness listener" "VolumeWatch" "$DEX_STRINGS"
 has "EQEngine.apk uses tmpfs /dev/eqengine/cpw/live.bin" "/dev/eqengine/cpw/live.bin" "$DEX_STRINGS"
 has "EQEngine.apk uses tmpfs /dev/eqengine/share/cp_eq.bin" "/dev/eqengine/share/cp_eq.bin" "$DEX_STRINGS"
@@ -68,7 +68,8 @@ EOF
 cat > "$T/stubs/mount" <<EOF
 #!/bin/sh
 n=0; [ -f "$T/md5.log" ] && n=\$(wc -l < "$T/md5.log" | tr -d ' ')
-echo "mount_md5_before=\$n target=\$4" >> "$T/mount_fast.log"
+act_present=no; [ -x "$SROOT/data/eqengine/bin/act.sh" ] && act_present=yes
+echo "mount_md5_before=\$n act_before=\$act_present target=\$4" >> "$T/mount_fast.log"
 cp "\$4" "\$4.orig" && cp "\$3" "\$4" && echo "none \$4 none rw 0 0" >> "$SROOT/proc/mounts"
 EOF
 cat > "$T/stubs/umount" <<EOF
@@ -143,7 +144,7 @@ while [ $i -lt 50 ] && ! grep -q "silent parked wake detected" "$SROOT/data/eqen
     i=$((i + 1))
 done
 has "silent parked wake logged dormancy" "silent parked wake detected" "$(cat "$SROOT/data/eqengine/state/events.log")"
-has "boot.sh wrote version=0.8.4 in status" "version=0.8.4" "$(cat "$SROOT/data/eqengine/state/status")"
+has "boot.sh wrote version=0.8.5 in status" "version=0.8.5" "$(cat "$SROOT/data/eqengine/state/status")"
 check "silent parked wake did NOT start EqService" "no" "$(test -f "$T/am.log" && echo yes || echo no)"
 check "silent parked wake did NOT start 48 kHz keeper" "no" "$(test -f "$T/keeper.log" && echo yes || echo no)"
 check "silent parked wake did NOT start logcat" "no" "$(test -f "$T/logcat.log" && echo yes || echo no)"
@@ -160,6 +161,24 @@ done
 check "no cold-boot runway deferral logged" "no" "$(grep -q 'deferring EqService' "$SROOT/data/eqengine/state/events.log" && echo yes || echo no)"
 has "EqService started immediately on power=on" "startservice -n com.eqengine.app/.EqService" "$(cat "$T/am.log")"
 has "48 kHz keeper started immediately on power=on" "keeper" "$(cat "$T/keeper.log")"
+
+# 3b2. Simulate door-open/ADM -> START when SVC_STARTED=1 already at uptime < 60s: RESUME_KICK restarts keeper immediately!
+printf 'power delay_mode\ndoors.closed 0\n' > "$T/veh.txt"
+i=0
+while [ $i -lt 40 ] && [ -f "$SROOT/data/eqengine/state/keep.pid" ]; do
+    /bin/sleep 0.02
+    i=$((i + 1))
+done
+check "delay_mode stopped keeper" "no" "$(test -f "$SROOT/data/eqengine/state/keep.pid" && echo yes || echo no)"
+rm -f "$T/keeper.log"
+echo "18.00 2.00" > "$SROOT/proc/uptime"
+printf 'power on\ndoors.closed 1\n' > "$T/veh.txt"
+i=0
+while [ $i -lt 40 ] && [ ! -f "$T/keeper.log" ]; do
+    /bin/sleep 0.02
+    i=$((i + 1))
+done
+has "RESUME_KICK restarted 48 kHz keeper immediately at <60s uptime without waiting for watchdog" "keeper" "$(cat "$T/keeper.log" 2>/dev/null)"
 
 # Wait for 6s CAP_MAX auto-stop of resampler.log logcat capture
 i=0
@@ -198,7 +217,7 @@ PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_HMGAPID="$T/stubs/hmgap
     sh "$M/bin/act.sh" on >/dev/null
 has "act.sh on restarted eq-engine boot via hmgapid" "hmgapid service-restart eq-engine boot" "$(cat "$T/hmgapid.log")"
 
-# 3e. Verify zero-fork build.prop + verified_fw fast-path mount (including NEMESIS 1.17 LivePatch symlink farm!) & OTA firmware-change refusal
+# 3e. Verify zero-fork build.prop + verified_fw fast-path mount (including LivePatch symlink farm + 0.8.4->0.8.5 post-update Boot #1!) & OTA firmware-change refusal
 printf 'ro.build.fingerprint=Hyundai/NEEV23/260507\nro.build.version.incremental=260507\n' > "$SROOT/system/build.prop"
 cp "$M/lib/mod_stamp" "$SROOT/data/eqengine/state/mod_stamp"
 echo "3.10 1.00" > "$SROOT/proc/uptime"
@@ -223,11 +242,14 @@ has "first boot ran 2 pre-mount md5 checks" "mount_md5_before=2" "$(cat "$T/moun
 mkdir -p "$SROOT/stock-farm/etc"
 mv "$SROOT/system/etc/audio_effects.conf" "$SROOT/stock-farm/etc/audio_effects.conf"
 ln -s "$SROOT/stock-farm/etc/audio_effects.conf" "$SROOT/system/etc/audio_effects.conf"
-rm -f "$T/md5.log" "$T/mount_fast.log" "$SROOT/data/eqengine/state/events.log"
+# Simulate Boot #1 right after upgrading from 0.8.4 (legacy verified_fw stamp + missing act.sh before mount):
+echo "0.8.4-oldstamp" > "$SROOT/data/eqengine/state/mod_stamp"
+echo "Hyundai/NEEV23/260507|260507:0.8.4-oldstamp" > "$SROOT/data/eqengine/state/verified_fw"
+rm -f "$SROOT/data/eqengine/bin/act.sh" "$T/md5.log" "$T/mount_fast.log" "$SROOT/data/eqengine/state/events.log"
 echo "3.05 1.00" > "$SROOT/proc/uptime"
 echo "boot-fw-2" > "$SROOT/proc/sys/kernel/random/boot_id"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
-    EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
+    EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_MOD_DIR="$M" EQE_HMGAPID="$T/stubs/hmgapid" \
     EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
@@ -238,7 +260,10 @@ while [ $i -lt 60 ] && ! grep -q "confirmed good" "$SROOT/data/eqengine/state/ev
 done
 kill -TERM "$BPID" 2>/dev/null || true
 wait "$BPID" 2>/dev/null || true
-has "second boot fast-mounted through LivePatch symlink farm with ZERO pre-mount md5 forks" "mount_md5_before=0 target=$SROOT/stock-farm/etc/audio_effects.conf" "$(cat "$T/mount_fast.log")"
+has "post-update Boot #1 fast-mounted BEFORE syncing act.sh and with ZERO pre-mount md5 forks" \
+    "mount_md5_before=0 act_before=no target=$SROOT/stock-farm/etc/audio_effects.conf" "$(cat "$T/mount_fast.log")"
+check "post-update Boot #1 synced act.sh right after fast-mount" "yes" "$(test -x "$SROOT/data/eqengine/bin/act.sh" && echo yes || echo no)"
+check "post-update Boot #1 updated mod_stamp to 0.8.5" "$(cat "$M/lib/mod_stamp")" "$(cat "$SROOT/data/eqengine/state/mod_stamp")"
 
 "$T/stubs/umount" "$SROOT/stock-farm/etc/audio_effects.conf"
 rm -f "$SROOT/system/etc/audio_effects.conf"
@@ -252,6 +277,31 @@ PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1
 has "firmware change invalidated fast-path and refused modified stock list" "state=refused" "$(cat "$SROOT/data/eqengine/state/status")"
+
+# 3e2. Verify early-boot empty hmgapid vehicle power (<25s uptime, PCM idle) stays dormant on cold parked TCU wake!
+cp "$HERE/car-files/audio_effects.conf" "$SROOT/system/etc/audio_effects.conf"
+printf 'ro.build.fingerprint=Hyundai/NEEV23/260507\nro.build.version.incremental=260507\n' > "$SROOT/system/build.prop"
+rm -f "$T/am.log" "$T/keeper.log" "$SROOT/data/eqengine/state/events.log" "$SROOT/data/eqengine/state/strikes" "$SROOT/data/eqengine/state/lastboot"
+: > "$T/veh.txt"
+echo 1 > "$T/boot_completed"
+echo "14.50 1.00" > "$SROOT/proc/uptime"
+echo "boot-tcu-park" > "$SROOT/proc/sys/kernel/random/boot_id"
+PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
+    EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
+    sh "$M/bin/boot.sh" >/dev/null 2>&1 &
+BPID=$!
+i=0
+while [ $i -lt 40 ] && ! grep -q "silent parked wake detected" "$SROOT/data/eqengine/state/events.log" 2>/dev/null; do
+    /bin/sleep 0.02
+    i=$((i + 1))
+done
+check "early-boot empty vehicle power (<25s) kept EqService dormant on cold parked wake" "no" "$(test -f "$T/am.log" && echo yes || echo no)"
+kill -TERM "$BPID" 2>/dev/null || true
+wait "$BPID" 2>/dev/null || true
+"$T/stubs/umount" "$SROOT/system/etc/audio_effects.conf"
+rm -f "$SROOT/data/eqengine/state/cpw_want" "$SROOT/data/eqengine/state/strikes" "$SROOT/data/eqengine/state/lastboot"
+printf 'power on\ndoors.closed 1\n' > "$T/veh.txt"
 
 # 3f. Verify early cold-boot late mediaserver is NEVER blindly killed (rear camera safety) and writes late_list cleanly
 cp "$HERE/car-files/audio_effects.conf" "$SROOT/system/etc/audio_effects.conf"

@@ -49,7 +49,7 @@
 # Toolbox only: no awk, sed, grep, head or busybox.
 
 umask 022
-VER=0.8.4
+VER=0.8.5
 D=/data/eqengine
 S=$D/state
 TARGET=/system/etc/audio_effects.conf
@@ -86,48 +86,35 @@ MOUNT=mount
 RAM=/dev/eqengine
 CAP_MAX=${EQE_CAP_MAX:-45}
 HMGAPID_BIN=${EQE_HMGAPID:-}
+NEED_MOD_SYNC=0
+_inst_st=""
+_pkg_st=""
 if [ -n "$EQE_TEST_ROOT" ]; then
     RAM=${EQE_RAM_DIR:-$S}
     [ -z "$EQE_CAP_MAX" ] && CAP_MAX=0
+    MOD_DIR=${EQE_MOD_DIR:-}
 else
     [ -z "$HMGAPID_BIN" ] && [ -x /system/bin/hmgapid ] && HMGAPID_BIN=/system/bin/hmgapid
     MOD_DIR=${HMGAPI_MOD_DIR:-/data/hmgapi/mods/eq-engine}
-    if [ -d "$MOD_DIR/lib" ]; then
-        _inst_st=""
-        [ -f $S/mod_stamp ] && read -r _inst_st < $S/mod_stamp
-        _pkg_st=""
-        [ -f "$MOD_DIR/lib/mod_stamp" ] && read -r _pkg_st < "$MOD_DIR/lib/mod_stamp"
-        if [ "$_inst_st" != "$_pkg_st" ] || [ ! -f "$OURS" ] || [ ! -f "$LIB" ] || [ ! -x "$D/bin/act.sh" ]; then
-            mkdir -p $D/lib $D/conf $S $D/bin $SET
-            for _bf in act.sh alsactl_dump eqe_lab; do
-                [ -f "$MOD_DIR/bin/$_bf" ] || continue
-                cp "$MOD_DIR/bin/$_bf" "$D/bin/$_bf.new" && mv "$D/bin/$_bf.new" "$D/bin/$_bf"
-                chmod 755 "$D/bin/$_bf"
-            done
-            for _lf in libeqengine.so libaudio-resampler.so eqe_drvwatch.so eqe_cpwatch.so; do
-                [ -f "$MOD_DIR/lib/$_lf" ] || continue
-                cp "$MOD_DIR/lib/$_lf" "$D/lib/$_lf.new" && mv "$D/lib/$_lf.new" "$D/lib/$_lf"
-                chmod 644 "$D/lib/$_lf"
-            done
-            for _cf in audio_effects.conf libaudio-resampler.md5 eqe_drvwatch.md5 eqe_cpwatch.md5; do
-                [ -f "$MOD_DIR/conf/$_cf" ] || continue
-                cp "$MOD_DIR/conf/$_cf" "$D/conf/$_cf.new" && mv "$D/conf/$_cf.new" "$D/conf/$_cf"
-                chmod 644 "$D/conf/$_cf"
-            done
-            if [ -d /data/hmgapi/eqengine-migrate ]; then
-                for _mf in /data/hmgapi/eqengine-migrate/*; do
-                    [ -f "$_mf" ] || continue
-                    [ -f "$SET/${_mf##*/}" ] || cp "$_mf" "$SET/${_mf##*/}"
-                done
-                rm -rf /data/hmgapi/eqengine-migrate
-            fi
-            chmod 755 $D $D/lib $D/conf $S $D/bin
-            rm -f $S/verified_fw
-            [ -z "$_inst_st" ] && echo installed > $S/fresh_install
-            echo "${_pkg_st:-installed}" > $S/mod_stamp
-            chmod 644 $S/mod_stamp
-            BOOT_SYNCED_MOD=1
+fi
+if [ -n "$MOD_DIR" ] && [ -d "$MOD_DIR/lib" ]; then
+    [ -f $S/mod_stamp ] && read -r _inst_st < $S/mod_stamp
+    [ -f "$MOD_DIR/lib/mod_stamp" ] && read -r _pkg_st < "$MOD_DIR/lib/mod_stamp"
+    if [ "$_inst_st" != "$_pkg_st" ] || [ ! -f "$OURS" ] || [ ! -f "$LIB" ] || [ ! -x "$D/bin/act.sh" ]; then
+        mkdir -p $D/lib $D/conf $S
+        chmod 755 $D $D/lib $D/conf $S
+        # Stage ONLY libeqengine.so and audio_effects.conf before the bind mount (< 5 ms)
+        # so even Boot #1 right after a Suite update wins the mediaserver effects-list race.
+        if [ -f "$MOD_DIR/lib/libeqengine.so" ]; then
+            cp "$MOD_DIR/lib/libeqengine.so" "$D/lib/libeqengine.so.new" && mv "$D/lib/libeqengine.so.new" "$D/lib/libeqengine.so"
+            chmod 644 "$D/lib/libeqengine.so"
         fi
+        if [ -f "$MOD_DIR/conf/audio_effects.conf" ]; then
+            cp "$MOD_DIR/conf/audio_effects.conf" "$D/conf/audio_effects.conf.new" && mv "$D/conf/audio_effects.conf.new" "$D/conf/audio_effects.conf"
+            chmod 644 "$D/conf/audio_effects.conf"
+        fi
+        [ -z "$_inst_st" ] && echo installed > $S/fresh_install
+        NEED_MOD_SYNC=1
     fi
 fi
 RES_LOG=$RAM/resampler.log
@@ -135,6 +122,7 @@ RES_PID=$RAM/resampler.pid
 HOLD_D=$RAM/hold
 BUILD_PROP=${EQE_TEST_ROOT:-}/system/build.prop
 FW_STAMP=""
+FW_STAMP_LEGACY=""
 if [ -f "$BUILD_PROP" ]; then
     _fwp=""
     while IFS='=' read -r _bk _bv; do
@@ -143,9 +131,10 @@ if [ -f "$BUILD_PROP" ]; then
                 _fwp="${_fwp:+$_fwp|}$_bv" ;;
         esac
     done < "$BUILD_PROP"
-    _mst=""
-    [ -f $S/mod_stamp ] && read -r _mst < $S/mod_stamp
-    [ -n "$_fwp" ] && FW_STAMP="$_fwp:$_mst"
+    if [ -n "$_fwp" ]; then
+        FW_STAMP="$_fwp:$EXPECT_ORIG"
+        [ -n "$_inst_st" ] && [ "$EXPECT_ORIG" = "4d98c1b38bd1d9eaf929d9b616c0d118" ] && FW_STAMP_LEGACY="$_fwp:$_inst_st"
+    fi
 fi
 
 up() { read _u _r < $PROC/uptime; echo "${_u%%.*}"; }
@@ -202,7 +191,7 @@ FAST_MOUNTED=0
 if [ -n "$FW_STAMP" ] && [ -f $S/verified_fw ] && [ ! -f $S/fresh_install ] && [ ! -f $S/disabled ] && [ ! -f $VENDOR ] && [ -f $LIB ] && [ -f $OURS ]; then
     _vfw=""
     read -r _vfw < $S/verified_fw
-    if [ "$_vfw" = "$FW_STAMP" ]; then
+    if [ "$_vfw" = "$FW_STAMP" ] || { [ -n "$FW_STAMP_LEGACY" ] && [ "$_vfw" = "$FW_STAMP_LEGACY" ]; }; then
         read _fua0 _fur < $PROC/uptime
         _fbid=""
         [ -f $PROC/sys/kernel/random/boot_id ] && read _fbid < $PROC/sys/kernel/random/boot_id
@@ -463,6 +452,40 @@ keep_alive() {
     return 1
 }
 
+finish_mod_sync() {
+    [ "${NEED_MOD_SYNC:-0}" = 1 ] || return 0
+    NEED_MOD_SYNC=0
+    [ -n "$MOD_DIR" ] && [ -d "$MOD_DIR/lib" ] || return 0
+    mkdir -p $D/lib $D/conf $S $D/bin $SET
+    for _bf in act.sh alsactl_dump eqe_lab; do
+        [ -f "$MOD_DIR/bin/$_bf" ] || continue
+        cp "$MOD_DIR/bin/$_bf" "$D/bin/$_bf.new" && mv "$D/bin/$_bf.new" "$D/bin/$_bf"
+        chmod 755 "$D/bin/$_bf"
+    done
+    for _lf in libaudio-resampler.so eqe_drvwatch.so eqe_cpwatch.so; do
+        [ -f "$MOD_DIR/lib/$_lf" ] || continue
+        cp "$MOD_DIR/lib/$_lf" "$D/lib/$_lf.new" && mv "$D/lib/$_lf.new" "$D/lib/$_lf"
+        chmod 644 "$D/lib/$_lf"
+    done
+    for _cf in libaudio-resampler.md5 eqe_drvwatch.md5 eqe_cpwatch.md5; do
+        [ -f "$MOD_DIR/conf/$_cf" ] || continue
+        cp "$MOD_DIR/conf/$_cf" "$D/conf/$_cf.new" && mv "$D/conf/$_cf.new" "$D/conf/$_cf"
+        chmod 644 "$D/conf/$_cf"
+    done
+    if [ -z "$EQE_TEST_ROOT" ] && [ -d /data/hmgapi/eqengine-migrate ]; then
+        for _mf in /data/hmgapi/eqengine-migrate/*; do
+            [ -f "$_mf" ] || continue
+            [ -f "$SET/${_mf##*/}" ] || cp "$_mf" "$SET/${_mf##*/}"
+        done
+        rm -rf /data/hmgapi/eqengine-migrate
+    fi
+    chmod 755 $D $D/lib $D/conf $S $D/bin
+    echo "${_pkg_st:-installed}" > $S/mod_stamp
+    chmod 644 $S/mod_stamp
+    [ $FAST_MOUNTED = 1 ] && [ -n "$FW_STAMP" ] && echo "$FW_STAMP" > $S/verified_fw
+    BOOT_SYNCED_MOD=1
+}
+
 keep_start() {
     $KEEP_CMD < /dev/null > /dev/null 2>&1 &
     echo $! > $S/keep.pid
@@ -530,18 +553,24 @@ is_silent_parked_wake() {
     pcm_running && return 1
     [ -f ${EQE_TEST_ROOT:-}/dev/.openlink-bt ] && return 0
     [ -n "$HMGAPID_BIN" ] || return 1
-    _vo=$($HMGAPID_BIN vehicle power 2>/dev/null) || return 1
+    _vo=$($HMGAPID_BIN vehicle power 2>/dev/null)
     _vp=""
-    while read -r _vk _vv _vr; do
-        case "$_vk" in
-            power) _vp=$_vv ;;
-        esac
-    done <<EOF_VEH
+    if [ -n "$_vo" ]; then
+        while read -r _vk _vv _vr; do
+            case "$_vk" in
+                power) _vp=$_vv ;;
+            esac
+        done <<EOF_VEH
 $_vo
 EOF_VEH
+    fi
     case "$_vp" in
         delay_mode|adm|preparing_off|off) return 0 ;;
+        on|logic_on|system_ready) return 1 ;;
     esac
+    if [ "${EQE_EARLY_BOOT_GUARD:-1}" = 1 ] && [ "$(up)" -lt 25 ]; then
+        return 0
+    fi
     return 1
 }
 
@@ -1026,6 +1055,7 @@ else
     fi
 fi
 fi
+finish_mod_sync
 
 # ---- Housekeeping (after the mount)
 chmod 755 $D $S
@@ -1145,6 +1175,7 @@ LASTCH=0
 LAB_GRACE=0
 CR48_AT=0
 SILENT_DORMANT=0
+RESUME_KICK=0
 while :; do
     NOW=$(up)
     if [ -f $S/disabled ]; then
@@ -1238,6 +1269,7 @@ while :; do
     else
         if [ $SILENT_DORMANT = 1 ]; then
             SILENT_DORMANT=0
+            RESUME_KICK=1
             event "cabin active: resuming EQ Engine audio monitoring"
         fi
         cap_check
@@ -1298,6 +1330,7 @@ while :; do
         if [ $SILENT_DORMANT = 0 ]; then
             if [ $SVC_STARTED = 0 ]; then
                 SVC_STARTED=1
+                RESUME_KICK=0
                 LASTWD=$NOW
                 _am_out=$(flat $(am startservice -n $SVC 2>&1))
                 event "Android has started; starting the EQ service: $_am_out"
@@ -1308,7 +1341,8 @@ while :; do
                     event "48 kHz output keeper started"
                 fi
                 write_status
-            elif [ $((NOW - LASTWD)) -ge 60 ]; then
+            elif [ $RESUME_KICK = 1 ] || [ $((NOW - LASTWD)) -ge 60 ]; then
+                RESUME_KICK=0
                 LASTWD=$NOW
                 if [ -z "$(app_running)" ]; then
                     _am_re=$(flat $(am startservice -n $SVC 2>&1))

@@ -25,8 +25,8 @@
     <string name="eq_expert">Expert</string>
     <!-- switch: the live view of the music (a moving spectrum) behind the EQ curve -->
     <string name="eq_live">Live</string>
-    <!-- switch: keeps peaks that boosts push past full scale from clipping; the same name in Settings (set_guard) and on
-         the Loudness page (loud_head_guard_chip); live_guard and status_lev_guard are about it -->
+    <!-- switch: keeps peaks that boosts push past full scale from clipping; the same name in Settings (set_guard);
+         live_guard and status_lev_guard are about it -->
     <string name="eq_guard">Clip guard</string>
     <!-- switch: the equalizer on or off -->
     <string name="eq_switch">EQ</string>
@@ -153,17 +153,11 @@
     <!-- under them (15 sp), one line of about 28 letters; %1$s: a frequency, for example 200 Hz -->
     <string name="loud_shelf_below">shelf below %1$s</string>
     <string name="loud_shelf_above">shelf above %1$s</string>
-    <!-- row: label (18 sp), then the two chips loud_head_guard_chip and loud_head_preamp_chip; about 38 letters for the
-         three together: how the lift gets room below full scale -->
+    <!-- row: label (18 sp), then the headroom the lift takes now (19 sp bold, for example −3.5 dB); about 25 letters for
+         the label: how the lift gets room below full scale -->
     <string name="loud_headroom">Headroom</string>
-    <!-- the chip for the clip guard (eq_guard) -->
-    <string name="loud_head_guard_chip">Clip guard</string>
-    <string name="loud_head_preamp_chip">Lower preamp</string>
-    <!-- the line under it (15 sp), one line of about 58 letters; %1$s in dB -->
-    <string name="loud_head_preamp">While on, everything plays %1$s dB lower at every volume</string>
-    <string name="loud_head_guard">The clip guard turns loud peaks down (now %1$s dB)</string>
-    <string name="loud_head_guard_idle">The clip guard turns loud peaks down (idle now)</string>
-    <string name="loud_head_guard_off">The clip guard is off (EQ page): loud peaks can clip</string>
+    <!-- the line under it (15 sp), one line of about 58 letters: the preamp follows the lift (not a choice any more) -->
+    <string name="loud_head_follow">The preamp goes down by the lift playing now</string>
 
     <!-- ==== Settings page. Title (as rail_settings) and description on one line (about 85 letters together), on the right
          the language button with its label (16 sp). Two cards: Sound on the left, EQ Engine on the right. The page is

@@ -23,12 +23,12 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * The car's volume, for Loudness (0.8.1). Android's own volumes stay at 0 dB on this car: the
+ * The car's volume, for Loudness (0.8.2). Android's own volumes stay at 0 dB on this car: the
  * volume is the factory audio service's, which sends each step to the car's amplifier. This class
  * finds that service among Android's services by its interface name, registers for its state
  * callbacks, and reads the volume from it every few seconds.
  *
- * Seen on the car (2026-11-30, Android Auto, 0.8.1's log): the service's interface classes are in
+ * Seen on the car (2026-11-30, Android Auto): the service's interface classes are in
  * Android's own class path, so the app can call them by reflection; getVolume(getCurStreamType(), 0)
  * is the number the screen shows; and onVolume(stream type, volume) comes about 10 ms after each
  * step of the knob (114 of 114), with that number and the type getCurStreamType() gives. So (0.8.2)
@@ -36,7 +36,15 @@ import java.util.TreeMap;
  * callback about the volume, only starts a fresh read (150 ms later), and that read also confirms.
  * The callbacks are decoded by the parameter types of the interface's own methods and their
  * transaction numbers from the unit's own stub class, so nothing about the service is written into
- * EQ Engine. Not seen yet: CarPlay, calls, prompts and mute (other callbacks are still logged).
+ * EQ Engine.
+ *
+ * The stream the service names is not always the music's (the car's logs, 2026-12-01 and 12-02):
+ * type 22 with Android Auto's music and 14 with CarPlay's, but 7 with volume 17 during a navigation
+ * prompt, and 33 with volume -1 when no source plays (at the start and between sources), while the
+ * music volume groups (3 and 4) kept the music's volume. Up to 0.8.4 Loudness took 17 and -1 as the
+ * car's volume. Now (musicVolume) a stream's volume counts when it is one of those two
+ * or equals a group's; otherwise the groups' volume, or the last one. Not seen yet: calls, Siri,
+ * mute, Bluetooth audio (other callbacks are still logged).
  *
  * Reads and logging run on a thread of their own (binder calls can wait); the volume goes to the
  * listener on the main thread. Nothing is ever set: only getters and the listener registration.
@@ -55,6 +63,10 @@ final class VolumeWatch {
     private static final long POLL_MS = 3000, POLL_PAGE_MS = 1000, POLL_CHECK_MS = 5000, AFTER_CALLBACK_MS = 150, SUMMARY_MS = 600000;
     /** Callbacks logged per name before only every 50th is. */
     private static final int LOG_FIRST = 30;
+    /** The stream types seen with the music on the car: Android Auto's and CarPlay's. */
+    static final int STREAM_ANDROID_AUTO = 22, STREAM_CARPLAY = 14;
+    /** Where musicVolume's answer came from. */
+    static final int FROM_STREAM = 1, FROM_GROUPS = 2, KEPT = 3;
 
     private static VolumeWatch instance;
 
@@ -87,6 +99,8 @@ final class VolumeWatch {
     // what was read
     private volatile int volume = -1;
     private int lastStream = Integer.MIN_VALUE;
+    /** The last read's stream carries the music (so an onVolume for it is the music's volume). */
+    private boolean lastMusic;
     private Boolean lastMute;
     private long lastCallbackAt;
     private String lastCallback = "";
@@ -335,8 +349,8 @@ final class VolumeWatch {
             Handler h = w;
             if (h != null) h.post(new Runnable() {
                 public void run() {
-                    // the stream playing (as the last read named it): its volume now
-                    if (running && v >= 0 && ty == lastStream && volume >= 0) changed(v, "onVolume");
+                    // the music's stream (as the last read named it): its volume now
+                    if (running && v >= 0 && ty == lastStream && lastMusic && volume >= 0) changed(v, "onVolume");
                     callback(n, what, volumeLike(n));
                 }
             });
@@ -464,21 +478,46 @@ final class VolumeWatch {
             return;
         }
         problem = "";
-        boolean changed = vol != volume;
+        int[] mv = musicVolume(stream, vol, aa, dipo, volume);
+        int music = mv[0];
+        boolean changed = music != volume;
         // (logged when no callback told it first, or when the stream or the mute changed)
         if (changed || stream != lastStream || mute != null && !mute.equals(lastMute)) {
             String how = after != null ? after
                     : lastCallbackAt > 0 && SystemClock.uptimeMillis() - lastCallbackAt < 4000 ? "the regular read (" + lastCallback + " before it)"
                     : "the regular read, no volume callback before it";
-            EqLog.i(String.format(Locale.US, "volume watch: %s: stream type %d, its volume %d%s; volume groups 3: %d, 4: %d; "
+            String note = mv[1] == FROM_GROUPS ? " (not the music's: the music volume groups give " + music + ")"
+                    : mv[1] == KEPT ? " (not the music's: the music's volume stays " + music + ")" : "";
+            EqLog.i(String.format(Locale.US, "volume watch: %s: stream type %d, its volume %d%s%s; volume groups 3: %d, 4: %d; "
                     + "Android's own %d; muted %s (%s)",
-                    volume < 0 ? "first read" : changed ? "volume " + volume + " -> " + vol : "volume " + vol + ", other values changed",
-                    stream, vol, vol > Loudness.VOL_MAX ? " (over " + Loudness.VOL_MAX + ": taken as " + Loudness.VOL_MAX + ")" : "",
+                    volume < 0 ? "first read" : changed ? "volume " + volume + " -> " + music : "volume " + music + ", other values changed",
+                    stream, vol, note, music > Loudness.VOL_MAX ? " (over " + Loudness.VOL_MAX + ": taken as " + Loudness.VOL_MAX + ")" : "",
                     aa, dipo, androidVolume(), mute, how));
             lastStream = stream;
             lastMute = mute;
         }
-        changed(vol, after != null ? after : "regular read");
+        lastMusic = mv[1] == FROM_STREAM && vol >= 0;
+        String how = after != null ? after : "regular read";
+        changed(music, mv[1] == FROM_GROUPS ? how + ", the music volume groups" : how);
+    }
+
+    /**
+     * The music's volume from one read: the stream the service names, its volume, the music volume groups 3 and 4
+     * (Integer.MIN_VALUE when they cannot be read) and the music's volume last used (or -1). Returns {volume, FROM_STREAM
+     * / FROM_GROUPS / KEPT}. The stream's volume counts when the stream is one seen with the music or its volume equals a
+     * group's (a group can lag a step behind while the knob turns: the car's log, 2026-11-30); with no groups to compare, any
+     * volume of 0 or more counts, as before. Otherwise the groups' volume when they agree, else the last one; with
+     * nothing known yet, a group's volume or the stream's.
+     */
+    static int[] musicVolume(int stream, int vol, int g3, int g4, int last) {
+        boolean groups = g3 != Integer.MIN_VALUE && g4 != Integer.MIN_VALUE;
+        if (vol >= 0 && (!groups || stream == STREAM_ANDROID_AUTO || stream == STREAM_CARPLAY || vol == g3 || vol == g4))
+            return new int[] {vol, FROM_STREAM};
+        if (groups && g3 >= 0 && g3 == g4) return new int[] {g3, FROM_GROUPS};
+        if (last >= 0) return new int[] {last, KEPT};
+        if (groups && g3 >= 0) return new int[] {g3, FROM_GROUPS};
+        if (groups && g4 >= 0) return new int[] {g4, FROM_GROUPS};
+        return new int[] {vol, FROM_STREAM};
     }
 
     /** Android's own music volume (it followed the car's volume on the car; for the log only), or -1. */
