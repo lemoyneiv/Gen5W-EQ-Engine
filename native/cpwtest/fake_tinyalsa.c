@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 struct pcm_config {
@@ -19,6 +20,7 @@ struct pcm {
     int ready;
     unsigned int flags;
     struct pcm_config c;
+    unsigned long long next_ns;
     char error[128];
 };
 
@@ -75,7 +77,20 @@ unsigned int pcm_get_buffer_size(struct pcm *pcm) {
 
 static void play_time(struct pcm *pcm, unsigned int count) {
     unsigned int bpf = pcm->c.channels * 2;
-    if (bpf && pcm->c.rate) usleep((useconds_t)((unsigned long long)(count / bpf) * 1000000ull / pcm->c.rate));
+    if (!bpf || !pcm->c.rate) return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    unsigned long long now = (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+    unsigned long long dur = (unsigned long long)(count / bpf) * 1000000000ull / pcm->c.rate;
+    if (pcm->next_ns == 0 || now > pcm->next_ns + 100000000ull) pcm->next_ns = now;
+    pcm->next_ns += dur;
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        now = (unsigned long long)ts.tv_sec * 1000000000ull + (unsigned long long)ts.tv_nsec;
+        if (now >= pcm->next_ns) break;
+        unsigned long long rem = pcm->next_ns - now;
+        if (rem > 2000000ull) usleep((useconds_t)((rem - 1500000ull) / 1000ull));
+    }
 }
 
 /* everything written while capturing (the CarPlay EQ test), 16-bit samples */

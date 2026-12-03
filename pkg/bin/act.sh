@@ -1121,7 +1121,9 @@ hold_start() {
     [ -n "$_apk" ] || { HOLD_WHY="EQ Engine's app package was not found"; return 1; }
     rm -rf $HOLD_D
     mkdir -p $HOLD_D
-    CLASSPATH=$_apk $APP_PROCESS /system/bin com.eqengine.app.Hold $HOLD_D $HOLD_MAX "$@" < /dev/null > $HOLD_D/out.txt 2>&1 &
+    _hvm=""
+    [ -z "$EQE_TEST_ROOT" ] && _hvm="-Djava.library.path=/vendor/lib:/system/lib"
+    CLASSPATH=$_apk $APP_PROCESS $_hvm /system/bin com.eqengine.app.Hold $HOLD_D $HOLD_MAX "$@" < /dev/null > $HOLD_D/out.txt 2>&1 &
     echo $! > $HOLD_D/pid
     _i=0
     while [ $_i -lt 15 ]; do

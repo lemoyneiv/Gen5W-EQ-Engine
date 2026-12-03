@@ -84,12 +84,10 @@ PROC=${EQE_PROC:-/proc}
 MOUNT=mount
 [ -z "$EQE_TEST_ROOT" ] && [ -x /system/bin/mount ] && MOUNT=/system/bin/mount
 RAM=/dev/eqengine
-RUNWAY_WAIT=${EQE_RUNWAY_WAIT:-12}
 CAP_MAX=${EQE_CAP_MAX:-45}
 HMGAPID_BIN=${EQE_HMGAPID:-}
 if [ -n "$EQE_TEST_ROOT" ]; then
     RAM=${EQE_RAM_DIR:-$S}
-    [ -z "$EQE_RUNWAY_WAIT" ] && RUNWAY_WAIT=0
     [ -z "$EQE_CAP_MAX" ] && CAP_MAX=0
 else
     [ -z "$HMGAPID_BIN" ] && [ -x /system/bin/hmgapid ] && HMGAPID_BIN=/system/bin/hmgapid
@@ -528,37 +526,21 @@ pcm_running() {
     return 1
 }
 
-proj_connected() {
-    for _tf in $PROC/net/tcp $PROC/net/tcp6; do
-        [ -f "$_tf" ] || continue
-        while read -r _s0 _loc _rem _st _rest; do
-            [ "$_st" = 01 ] || continue
-            case "$_loc" in
-                012BA8C0:*|0131A8C0:*|*012BA8C0:*|*0131A8C0:*) return 0 ;;
-            esac
-        done < "$_tf"
-    done
-    return 1
-}
-
 is_silent_parked_wake() {
     pcm_running && return 1
     [ -f ${EQE_TEST_ROOT:-}/dev/.openlink-bt ] && return 0
-    [ -f ${EQE_TEST_ROOT:-}/dev/.hmgapi-proj-faststart ] && return 1
     [ -n "$HMGAPID_BIN" ] || return 1
-    _vo=$($HMGAPID_BIN vehicle power doors.closed 2>/dev/null) || return 1
-    _vp=""; _vdc=""
+    _vo=$($HMGAPID_BIN vehicle power 2>/dev/null) || return 1
+    _vp=""
     while read -r _vk _vv _vr; do
         case "$_vk" in
             power) _vp=$_vv ;;
-            doors.closed) _vdc=$_vv ;;
         esac
     done <<EOF_VEH
 $_vo
 EOF_VEH
     case "$_vp" in
-        delay_mode|adm|preparing_off|off)
-            [ "$_vdc" = 1 ] && return 0 ;;
+        delay_mode|adm|preparing_off|off) return 0 ;;
     esac
     return 1
 }
@@ -936,43 +918,6 @@ early_check() {
     chmod 644 $S/boot_timing
     event "timing: this step started at ${T_START} s (its process at ${T_PROC:-?} s), the overlay was in place at ${T_MOUNT} s; Android's audio server (pid ${_ms:-not found}) started at ${MS_START:-?} s and had loaded at ${T_CHECK:-?} s: $_fxt"
     if [ "$RESULT" = late ] && [ $FRESH = 0 ]; then
-        _tm_s=${T_MOUNT%%.*}
-        if [ -n "$_tm_s" ] && [ "$_tm_s" -lt 10 ] 2>/dev/null && [ "$(getprop sys.boot_completed)" != 1 ] && ! is_silent_parked_wake; then
-            conv_quality
-            setprop af.resampler.quality $CONV
-            echo "$_tm_s" > $S/expected_restart
-            chmod 644 $S/expected_restart
-            kill $_ms 2>/dev/null
-            _ri=0; _nms=""
-            while [ $_ri -lt 5 ]; do
-                sleep 1
-                _nms=$(ms_pid)
-                if [ -n "$_nms" ] && [ "$_nms" != "$_ms" ]; then
-                    fx_now $_nms
-                    [ "$FX" = ours ] && break
-                fi
-                _ri=$((_ri + 1))
-            done
-            if [ -n "$_nms" ] && [ "$_nms" != "$_ms" ]; then
-                rm -f $S/late_list $S/expected_restart
-                RESULT=reloaded_early
-                {
-                    echo "boot_id=$BID"
-                    echo "step_start=$T_START"
-                    echo "step_process=$T_PROC"
-                    echo "overlay_at=$T_MOUNT"
-                    echo "checked_at=$T_CHECK"
-                    echo "audio_server_pid=$_nms"
-                    echo "audio_server_start=$MS_START"
-                    echo "loaded_at_overlay=$FX_AT"
-                    echo "result=$RESULT"
-                    echo "fresh_install=$FRESH"
-                } > $S/boot_timing
-                chmod 644 $S/boot_timing
-                event "early cold-boot audio server ($_ms) read factory effects list before overlay at ${T_MOUNT} s; reloaded as pid $_nms before Android boot completed (EQ Engine active)"
-                return 0
-            fi
-        fi
         echo "$BID $_ms" > $S/late_list
         chmod 644 $S/late_list
         REASON="effects list overlay applied, but the audio server read its effects list before it: EQ Engine is not active until Android's audio is restarted (parked)"
@@ -1199,9 +1144,7 @@ LASTWD=0
 LASTCH=0
 LAB_GRACE=0
 CR48_AT=0
-BC_AT=""
 SILENT_DORMANT=0
-RUNWAY_NOTED=0
 while :; do
     NOW=$(up)
     if [ -f $S/disabled ]; then
@@ -1349,41 +1292,32 @@ while :; do
         [ -f $S/resampler.log.1 ] && chmod 644 $S/resampler.log.1
     fi
     write_status
+    # Start the EQ service as soon as Android has started and status is written (unless dormant in a silent parked wake).
     if [ "$(getprop sys.boot_completed)" = 1 ]; then
-        [ -z "$BC_AT" ] && BC_AT=$NOW
         sync_app_owner
-    fi
-    # Start the EQ service only after status is written, when NOT in a silent parked wake,
-    # and after the cold-boot AA/CarPlay connection runway (AA/CP TCP up, audio RUNNING, or +12 s).
-    if [ $SILENT_DORMANT = 0 ] && [ -n "$BC_AT" ]; then
-        _runway_ready=0
-        if [ $RUNWAY_WAIT -le 0 ] || [ $BC_AT -ge 60 ] || [ $((NOW - BC_AT)) -ge $RUNWAY_WAIT ] || pcm_running || proj_connected; then
-            _runway_ready=1
-        elif [ $RUNWAY_NOTED = 0 ]; then
-            RUNWAY_NOTED=1
-            event "deferring EqService and 48 kHz keeper for up to ${RUNWAY_WAIT} s cold-boot AA/CarPlay runway"
-        fi
-        if [ $SVC_STARTED = 0 ] && [ $_runway_ready = 1 ]; then
-            SVC_STARTED=1
-            LASTWD=$NOW
-            _am_out=$(flat $(am startservice -n $SVC 2>&1))
-            event "Android has started; starting the EQ service: $_am_out"
-            if keep_alive; then
-                event "48 kHz output keeper still running (pid $_kp): kept"
-            else
-                keep_start
-                event "48 kHz output keeper started"
-            fi
-            write_status
-        elif [ $SVC_STARTED = 1 ] && [ $((NOW - LASTWD)) -ge 60 ]; then
-            LASTWD=$NOW
-            if [ -z "$(app_running)" ]; then
-                _am_re=$(flat $(am startservice -n $SVC 2>&1))
-                event "the EQ service was not running; starting it again: $_am_re"
-            fi
-            if ! keep_alive; then
-                keep_start
-                event "the 48 kHz output keeper was not running; started it again"
+        if [ $SILENT_DORMANT = 0 ]; then
+            if [ $SVC_STARTED = 0 ]; then
+                SVC_STARTED=1
+                LASTWD=$NOW
+                _am_out=$(flat $(am startservice -n $SVC 2>&1))
+                event "Android has started; starting the EQ service: $_am_out"
+                if keep_alive; then
+                    event "48 kHz output keeper still running (pid $_kp): kept"
+                else
+                    keep_start
+                    event "48 kHz output keeper started"
+                fi
+                write_status
+            elif [ $((NOW - LASTWD)) -ge 60 ]; then
+                LASTWD=$NOW
+                if [ -z "$(app_running)" ]; then
+                    _am_re=$(flat $(am startservice -n $SVC 2>&1))
+                    event "the EQ service was not running; starting it again: $_am_re"
+                fi
+                if ! keep_alive; then
+                    keep_start
+                    event "the 48 kHz output keeper was not running; started it again"
+                fi
             fi
         fi
     fi

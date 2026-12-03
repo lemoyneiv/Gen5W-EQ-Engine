@@ -41,8 +41,9 @@ has "vehicle readings power & doors.closed registered" "power" "$(cat "$R/data/h
 has "vehicle reading doors.closed registered" "doors.closed" "$(cat "$R/data/hmgapi/state/vehicle.txt")"
 has "boot service scheduled in services.txt" "eq-engine boot root boot yes script bin/boot.sh" "$(cat "$R/data/hmgapi/state/services.txt")"
 
-# 3. Verify silent parked wake dormancy, cold-boot 12s runway deferral, logcat cap, hmgapid act.sh on, SIGTERM unmount,
-#    zero-fork build.prop + verified_fw + LivePatch symlink-farm fast-path mount, and early cold-boot mediaserver reload
+# 3. Verify silent parked wake dormancy (both doors closed and door-open/faststart while ign=0),
+#    immediate startup on power=on, logcat cap, hmgapid act.sh on, SIGTERM unmount,
+#    zero-fork build.prop + verified_fw + LivePatch symlink-farm fast-path mount, and safe non-killing late_list fallback
 SROOT="$T/sim"
 mkdir -p "$SROOT/system/etc" "$SROOT/vendor/etc" "$SROOT/data/eqengine/lib" "$SROOT/data/eqengine/conf" \
          "$SROOT/data/eqengine/bin" "$SROOT/dev" "$SROOT/proc/sys/kernel/random" "$SROOT/proc/net" "$T/stubs"
@@ -57,7 +58,6 @@ echo 200 > "$T/mspid"
 mkdir -p "$SROOT/proc/200"
 echo "200 (mediaserver) S 1 200 0 0 -1 4194560 100 0 0 0 10 5 0 0 20 0 9 0 280 30000000 2000 4294967295" > "$SROOT/proc/200/stat"
 echo "b6f00000-b6f10000 r-xp 00000000 b3:19 11 /data/eqengine/lib/libeqengine.so" > "$SROOT/proc/200/maps"
-echo "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode" > "$SROOT/proc/net/tcp"
 echo 1 > "$T/boot_completed"
 
 cat > "$T/stubs/md5" <<EOF
@@ -123,26 +123,17 @@ EOF
 cat > "$T/stubs/sleep" <<EOF
 #!/bin/sh
 read u r < "$SROOT/proc/uptime"; u=\${u%%.*}; echo "\$((u + \$1)).00 2.00" > "$SROOT/proc/uptime"
-if [ -f "$T/early_reload_pid" ]; then
-    ep=\$(cat "$T/early_reload_pid")
-    if [ -n "\$ep" ] && ! kill -0 "\$ep" 2>/dev/null && [ -f "$SROOT/data/eqengine/state/expected_restart" ]; then
-        rm -f "$T/early_reload_pid"
-        rm -rf "$SROOT/proc/\$ep"
-        mkdir -p "$SROOT/proc/201"
-        echo "201 (mediaserver) S 1 201 0 0 -1 4194560 100 0 0 0 10 5 0 0 20 0 9 0 490 30000000 2000 4294967295" > "$SROOT/proc/201/stat"
-        echo "b6f00000-b6f10000 r-xp 00000000 b3:19 11 /data/eqengine/lib/libeqengine.so" > "$SROOT/proc/201/maps"
-        echo 201 > "$T/mspid"
-    fi
-fi
 /bin/sleep 0.02
 EOF
 chmod +x "$T/stubs/"*
 
-# 3a. Silent parked wake (power=delay_mode, doors.closed=1): overlay mounted, but ZERO EqService, ZERO keeper, ZERO logcat!
-printf 'power delay_mode\ndoors.closed 1\n' > "$T/veh.txt"
+# 3a. Silent parked wake (power=delay_mode, even with doors.closed=0 and .hmgapi-proj-faststart present!):
+#     overlay mounted, but ZERO EqService, ZERO keeper, ZERO logcat while ign=0 and PCM idle!
+: > "$SROOT/dev/.hmgapi-proj-faststart"
+printf 'power delay_mode\ndoors.closed 0\n' > "$T/veh.txt"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=12 EQE_CAP_MAX=6 EQE_GOOD_AFTER=10 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=10 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
 
@@ -156,8 +147,9 @@ has "boot.sh wrote version=0.8.4 in status" "version=0.8.4" "$(cat "$SROOT/data/
 check "silent parked wake did NOT start EqService" "no" "$(test -f "$T/am.log" && echo yes || echo no)"
 check "silent parked wake did NOT start 48 kHz keeper" "no" "$(test -f "$T/keeper.log" && echo yes || echo no)"
 check "silent parked wake did NOT start logcat" "no" "$(test -f "$T/logcat.log" && echo yes || echo no)"
+rm -f "$SROOT/dev/.hmgapi-proj-faststart"
 
-# 3b. Transition to power=on at uptime ~7s -> holds 12s cold-boot runway until AA/CP connects or +12s, then starts EqService & keeper!
+# 3b. Transition to power=on at uptime ~6s -> starts EqService & 48 kHz keeper immediately (no 12s runway delay)!
 echo "6.00 2.00" > "$SROOT/proc/uptime"
 printf 'power on\ndoors.closed 1\n' > "$T/veh.txt"
 i=0
@@ -165,9 +157,9 @@ while [ $i -lt 80 ] && ! grep -q "Android has started; starting the EQ service" 
     /bin/sleep 0.03
     i=$((i + 1))
 done
-has "cold-boot runway deferral logged" "deferring EqService and 48 kHz keeper" "$(cat "$SROOT/data/eqengine/state/events.log")"
-has "EqService started after runway window" "startservice -n com.eqengine.app/.EqService" "$(cat "$T/am.log")"
-has "48 kHz keeper started after runway window" "keeper" "$(cat "$T/keeper.log")"
+check "no cold-boot runway deferral logged" "no" "$(grep -q 'deferring EqService' "$SROOT/data/eqengine/state/events.log" && echo yes || echo no)"
+has "EqService started immediately on power=on" "startservice -n com.eqengine.app/.EqService" "$(cat "$T/am.log")"
+has "48 kHz keeper started immediately on power=on" "keeper" "$(cat "$T/keeper.log")"
 
 # Wait for 6s CAP_MAX auto-stop of resampler.log logcat capture
 i=0
@@ -186,7 +178,7 @@ check "SIGTERM while enabled keeps audio_effects.conf overlay in place" \
 
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=0 EQE_CAP_MAX=6 EQE_GOOD_AFTER=10 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=10 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
 /bin/sleep 0.1
@@ -214,7 +206,7 @@ echo "boot-fw-1" > "$SROOT/proc/sys/kernel/random/boot_id"
 rm -f "$T/md5.log" "$T/mount_fast.log" "$SROOT/data/eqengine/state/verified_fw" "$SROOT/data/eqengine/state/events.log"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=0 EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
 i=0
@@ -236,7 +228,7 @@ echo "3.05 1.00" > "$SROOT/proc/uptime"
 echo "boot-fw-2" > "$SROOT/proc/sys/kernel/random/boot_id"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=0 EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
 i=0
@@ -257,27 +249,26 @@ echo "3.20 1.00" > "$SROOT/proc/uptime"
 echo "boot-fw-3" > "$SROOT/proc/sys/kernel/random/boot_id"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=0 EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1
 has "firmware change invalidated fast-path and refused modified stock list" "state=refused" "$(cat "$SROOT/data/eqengine/state/status")"
 
-# 3f. Verify early cold-boot (T_MOUNT < 10 s, sys.boot_completed != 1) mediaserver reload clears late_list cleanly
+# 3f. Verify early cold-boot late mediaserver is NEVER blindly killed (rear camera safety) and writes late_list cleanly
 cp "$HERE/car-files/audio_effects.conf" "$SROOT/system/etc/audio_effects.conf"
 printf 'ro.build.fingerprint=Hyundai/NEEV23/260507\nro.build.version.incremental=260507\n' > "$SROOT/system/build.prop"
 rm -rf "$SROOT/proc/200" "$SROOT/data/eqengine/state/events.log" "$SROOT/data/eqengine/state/late_list" "$SROOT/data/eqengine/state/boot_timing"
 echo 0 > "$T/boot_completed"
 echo "3.90 1.00" > "$SROOT/proc/uptime"
-echo "boot-early-reload" > "$SROOT/proc/sys/kernel/random/boot_id"
+echo "boot-early-late" > "$SROOT/proc/sys/kernel/random/boot_id"
 /bin/sleep 60 &
 MS_EARLY=$!
 echo "$MS_EARLY" > "$T/mspid"
-echo "$MS_EARLY" > "$T/early_reload_pid"
 mkdir -p "$SROOT/proc/$MS_EARLY"
 echo "$MS_EARLY (mediaserver) S 1 $MS_EARLY 0 0 -1 4194560 100 0 0 0 10 5 0 0 20 0 9 0 290 30000000 2000 4294967295" > "$SROOT/proc/$MS_EARLY/stat"
 echo "b6c00000-b6c10000 r-xp 00000000 b3:19 98 /system/lib/soundfx/libbundlewrapper.so" > "$SROOT/proc/$MS_EARLY/maps"
 PATH="$T/stubs:/usr/bin:/bin" EQE_TEST_ROOT="$SROOT" EQE_PROC="$SROOT/proc" \
     EQE_RAM_DIR="$SROOT/dev/eqengine" EQE_HMGAPID="$T/stubs/hmgapid" \
-    EQE_RUNWAY_WAIT=0 EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
+    EQE_CAP_MAX=6 EQE_GOOD_AFTER=5 EQE_KEEP_CMD="$T/stubs/keeper" \
     sh "$M/bin/boot.sh" >/dev/null 2>&1 &
 BPID=$!
 i=0
@@ -287,14 +278,16 @@ while [ $i -lt 80 ] && ! grep -q "confirmed good" "$SROOT/data/eqengine/state/ev
 done
 kill -TERM "$BPID" 2>/dev/null || true
 wait "$BPID" 2>/dev/null || true
+check "early late mediaserver was NOT killed" "yes" "$(kill -0 "$MS_EARLY" 2>/dev/null && echo yes || echo no)"
 kill "$MS_EARLY" 2>/dev/null || true
-has "early cold-boot late mediaserver reloaded cleanly" "result=reloaded_early" "$(cat "$SROOT/data/eqengine/state/boot_timing")"
-has "early reload recorded respawned pid 201" "audio_server_pid=201" "$(cat "$SROOT/data/eqengine/state/boot_timing")"
-check "early reload left no late_list marker" "no" "$(test -f "$SROOT/data/eqengine/state/late_list" && echo yes || echo no)"
-has "early reload caused zero unexpected restarts" "unexpected_restarts=0" "$(cat "$SROOT/data/eqengine/state/status")"
-check "early reload caused zero strikes" "0" "$(cat "$SROOT/data/eqengine/state/strikes")"
+has "early late mediaserver recorded result=late" "result=late" "$(cat "$SROOT/data/eqengine/state/boot_timing")"
+has "early late mediaserver wrote late_list marker" "boot-early-late $MS_EARLY" "$(cat "$SROOT/data/eqengine/state/late_list")"
+has "early late mediaserver caused zero unexpected restarts" "unexpected_restarts=0" "$(cat "$SROOT/data/eqengine/state/status")"
+check "early late mediaserver caused zero strikes" "0" "$(cat "$SROOT/data/eqengine/state/strikes")"
 
-# 3g. Verify act.sh keep late_list guard and cold-boot blockMedia keep_idle retry at IDLE_AFTER=8
+# 3g. Verify act.sh Hold -Djava.library.path, keep late_list guard, and cold-boot blockMedia keep_idle retry at IDLE_AFTER=8
+has "act.sh hold_start passes -Djava.library.path=/vendor/lib:/system/lib for AT_SECURE resilience" \
+    '-Djava.library.path=/vendor/lib:/system/lib' "$(cat "$M/bin/act.sh")"
 mkdir -p "$T/fake_car"
 : > "$T/fake_car/audio.primary.tcc803x.so"
 cat > "$T/run_3g.sh" <<'EOF_3G'
